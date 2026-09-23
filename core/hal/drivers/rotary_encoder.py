@@ -1,7 +1,9 @@
-from gpiozero import Button
+import lgpio
 
 from core.hal.capabilities import RelativeDelta
 from core.hal.quadrature import QuadratureDecoder
+
+GPIO_CHIP = 0
 
 
 class RotaryEncoder(RelativeDelta):
@@ -9,15 +11,23 @@ class RotaryEncoder(RelativeDelta):
         self.decoder = QuadratureDecoder()
         self.callback = None
 
-        self.a = Button(pin_a, pull_up = True)
-        self.b = Button(pin_b, pull_up = True)
+        self.pin_a = pin_a
+        self.pin_b = pin_b
+        self.state = {pin_a: 1, pin_b: 1}
 
-        for pin in (self.a, self.b):
-            pin.when_pressed = self._handle_edge
-            pin.when_released = self._handle_edge
+        self.handle = lgpio.gpiochip_open(GPIO_CHIP)
+        lgpio.gpio_claim_alert(self.handle, pin_a, lgpio.BOTH_EDGES, lgpio.SET_PULL_UP)
+        lgpio.gpio_claim_alert(self.handle, pin_b, lgpio.BOTH_EDGES, lgpio.SET_PULL_UP)
 
-    def _handle_edge(self):
-        step = self.decoder.update(self.a.value, self.b.value)
+        self.callback_a = lgpio.callback(self.handle, pin_a, lgpio.BOTH_EDGES, self._on_edge)
+        self.callback_b = lgpio.callback(self.handle, pin_b, lgpio.BOTH_EDGES, self._on_edge)
+
+    def _on_edge(self, chip, gpio, level, tick):
+        if level not in (0, 1):
+            return
+
+        self.state[gpio] = level
+        step = self.decoder.update(self.state[self.pin_a], self.state[self.pin_b])
 
         if step and self.callback:
             self.callback(step)
@@ -26,7 +36,6 @@ class RotaryEncoder(RelativeDelta):
         self.callback = callback
 
     def close(self):
-        for pin in (self.a, self.b):
-            pin.when_pressed = None
-            pin.when_released = None
-            pin.close()
+        self.callback_a.cancel()
+        self.callback_b.cancel()
+        lgpio.gpiochip_close(self.handle)
