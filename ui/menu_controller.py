@@ -50,7 +50,16 @@ class MenuController:
         if self._mode == "browse":
             self._enter_edit()
         else:
-            self._mode = "browse"
+            self._leave_edit()
+
+    def _leave_edit(self):
+        parameter = self._selected_parameter()
+
+        if self.registry.needs_confirm(parameter):
+            value = self.edit_values[self.edit_menu.index]
+            self.camera.set(parameter, value)
+
+        self._mode = "browse"
 
     def _enter_edit(self):
         parameter = self._selected_parameter()
