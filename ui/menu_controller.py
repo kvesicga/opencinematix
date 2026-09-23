@@ -77,3 +77,16 @@ class MenuController:
 
         self.edit_menu = Menu(labels)
         self._mode = "edit"
+
+        current = self._read_current_value(parameter)
+        if current in self.edit_values:
+            self.edit_menu.index = self.edit_values.index(current)
+
+    def _read_current_value(self, parameter):
+        key = self.registry.redis_key(parameter)
+        raw = self.camera.get(key)
+
+        if raw is None:
+            return None
+
+        return self.registry.convert(parameter, raw)
