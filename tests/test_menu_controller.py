@@ -9,8 +9,12 @@ CONFIG = "config/parameters.yaml"
 class FakeCamera:
     """Records every set() call instead of talking to Redis."""
 
-    def __init__(self):
+    def __init__(self, values = None):
         self.calls = []
+        self.values = values or {}
+
+    def get(self, parameter):
+        return self.values.get(parameter)
 
     def set(self, parameter, value):
         self.calls.append((parameter, value))
@@ -62,6 +66,16 @@ def test_edit_shows_enum_names_not_numbers(controller):
     controller.press()
 
     assert "> auto" in controller.lines()
+
+
+def test_edit_starts_on_current_camera_value(registry):
+    camera = FakeCamera(values = {"awb": "1"})
+    controller = MenuController(registry, camera)
+
+    controller.rotate(3)
+    controller.press()
+
+    assert "> incandescent" in controller.lines()
 
 
 def test_edit_shows_sensor_mode_names(controller):
