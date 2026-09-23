@@ -57,6 +57,20 @@ def test_edit_lists_values_of_selected_parameter(controller):
     assert controller.lines() == ["> 100", "  200", "  400", "  800", "  1600", "  3200"]
 
 
+def test_edit_shows_enum_names_not_numbers(controller):
+    controller.rotate(3)
+    controller.press()
+
+    assert "> auto" in controller.lines()
+
+
+def test_edit_shows_sensor_mode_names(controller):
+    controller.rotate(4)
+    controller.press()
+
+    assert controller.lines()[0] == "> 2028x1080x12"
+
+
 def test_press_in_edit_returns_to_browse_for_plain_values(controller):
     controller.press()
     controller.rotate(1)
