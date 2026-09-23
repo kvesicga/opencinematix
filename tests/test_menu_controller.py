@@ -71,6 +71,29 @@ def test_edit_shows_sensor_mode_names(controller):
     assert controller.lines()[0] == "> 2028x1080x12"
 
 
+def test_rotate_in_edit_writes_immediately_for_plain_values(controller, camera):
+    controller.press()
+    controller.rotate(1)
+
+    assert camera.calls == [("iso", 200)]
+
+
+def test_rotate_in_edit_writes_enum_number_not_name(controller, camera):
+    controller.rotate(3)
+    controller.press()
+    controller.rotate(1)
+
+    assert camera.calls == [("white_balance", 1)]
+
+
+def test_mode_does_not_write_while_turning(controller, camera):
+    controller.rotate(4)
+    controller.press()
+    controller.rotate(1)
+
+    assert camera.calls == []
+
+
 def test_press_in_edit_returns_to_browse_for_plain_values(controller):
     controller.press()
     controller.rotate(1)
