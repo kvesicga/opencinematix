@@ -44,8 +44,15 @@ class MenuController:
         parameter = self._selected_parameter()
         definition = self.registry.parameters[parameter]
 
-        self.edit_values = definition["values"]
-        labels = [str(v) for v in self.edit_values]
+        if definition["type"] == "mode":
+            self.edit_values = list(self.registry.modes.keys())
+            labels = self.edit_values
+        elif definition["type"] == "enum":
+            self.edit_values = list(definition["values"].keys())
+            labels = [str(definition["values"][v]) for v in self.edit_values]
+        else:
+            self.edit_values = definition["values"]
+            labels = [str(v) for v in self.edit_values]
 
         self.edit_menu = Menu(labels)
         self._mode = "edit"
