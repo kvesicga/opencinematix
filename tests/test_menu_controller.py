@@ -94,6 +94,23 @@ def test_mode_does_not_write_while_turning(controller, camera):
     assert camera.calls == []
 
 
+def test_mode_writes_only_on_confirm(controller, camera):
+    controller.rotate(4)
+    controller.press()
+    controller.rotate(4)
+    controller.press()
+
+    assert camera.calls == [("sensor_mode", "1332x990x12")]
+
+
+def test_mode_confirm_returns_to_browse(controller):
+    controller.rotate(4)
+    controller.press()
+    controller.press()
+
+    assert controller.mode == "browse"
+
+
 def test_press_in_edit_returns_to_browse_for_plain_values(controller):
     controller.press()
     controller.rotate(1)
