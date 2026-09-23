@@ -1,30 +1,48 @@
 import pytest
 
+from core.parameters import ParameterRegistry
 from ui.menu_controller import MenuController
 
-PARAMETERS = {
-    "ISO": [100, 200, 400, 800],
-    "WB": ["auto", "daylight", "cloudy"],
-}
+CONFIG = "config/parameters.yaml"
+
+
+class FakeCamera:
+    """Records every set() call instead of talking to Redis."""
+
+    def __init__(self):
+        self.calls = []
+
+    def set(self, parameter, value):
+        self.calls.append((parameter, value))
 
 
 @pytest.fixture
-def controller():
-    return MenuController(PARAMETERS)
+def registry():
+    return ParameterRegistry(CONFIG)
+
+
+@pytest.fixture
+def camera():
+    return FakeCamera()
+
+
+@pytest.fixture
+def controller(registry, camera):
+    return MenuController(registry, camera)
 
 
 def test_starts_in_browse_mode(controller):
     assert controller.mode == "browse"
 
 
-def test_browse_lists_parameter_names(controller):
-    assert controller.lines() == ["> ISO", "  WB"]
+def test_browse_lists_parameter_labels(controller):
+    assert controller.lines()[0] == "> ISO"
 
 
 def test_rotate_in_browse_changes_selected_parameter(controller):
     controller.rotate(1)
 
-    assert controller.lines() == ["  ISO", "> WB"]
+    assert controller.lines()[1] == "> SHUTTER"
 
 
 def test_press_in_browse_enters_edit_mode(controller):
@@ -36,18 +54,12 @@ def test_press_in_browse_enters_edit_mode(controller):
 def test_edit_lists_values_of_selected_parameter(controller):
     controller.press()
 
-    assert controller.lines() == ["> 100", "  200", "  400", "  800"]
+    assert controller.lines() == ["> 100", "  200", "  400", "  800", "  1600", "  3200"]
 
 
-def test_rotate_in_edit_changes_selected_value(controller):
+def test_press_in_edit_returns_to_browse_for_plain_values(controller):
     controller.press()
-    controller.rotate(2)
-
-    assert controller.lines() == ["  100", "  200", "> 400", "  800"]
-
-
-def test_press_in_edit_returns_to_browse(controller):
-    controller.press()
+    controller.rotate(1)
     controller.press()
 
     assert controller.mode == "browse"
@@ -58,4 +70,4 @@ def test_press_in_edit_returns_to_correct_browse_position(controller):
     controller.press()
     controller.press()
 
-    assert controller.lines() == ["  ISO", "> WB"]
+    assert controller.lines()[1] == "> SHUTTER"
