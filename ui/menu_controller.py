@@ -30,9 +30,21 @@ class MenuController:
     def rotate(self, steps):
         self._active_menu().rotate(steps)
 
+        if self._mode == "edit":
+            self._write_if_immediate()
+
     def _selected_parameter(self):
         index = self.browse_menu.index
         return self.parameter_names[index]
+
+    def _write_if_immediate(self):
+        parameter = self._selected_parameter()
+
+        if self.registry.needs_confirm(parameter):
+            return
+
+        value = self.edit_values[self.edit_menu.index]
+        self.camera.set(parameter, value)
 
     def press(self):
         if self._mode == "browse":
