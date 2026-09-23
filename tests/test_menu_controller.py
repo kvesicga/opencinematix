@@ -69,7 +69,7 @@ def test_edit_shows_enum_names_not_numbers(controller):
 
 
 def test_edit_starts_on_current_camera_value(registry):
-    camera = FakeCamera(values = {"awb": "1"})
+    camera = FakeCamera(values = {"white_balance": 1})
     controller = MenuController(registry, camera)
 
     controller.rotate(3)
