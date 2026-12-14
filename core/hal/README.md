@@ -32,11 +32,10 @@ forces changes elsewhere, the abstraction is wrong.
 | Driver | Capability | Wiring |
 | ------ | ---------- | ------ |
 | `rotary_encoder.py` | `RelativeDelta` | EC11 on GPIO 17 and 27 |
-| `push_button.py` | `DiscreteTrigger`, `TwoState` | menu press on GPIO 22, record trigger on GPIO 5 |
-| `oled_display.py` | `TextSurface` | SH1106 over I2C, bus 1, address 0x3c |
+| `push_button.py` | `DiscreteTrigger`, `TwoState` | menu button on GPIO 22, record button on GPIO 5 |
+| `oled_display.py` | `TextSurface` | SH1106 over I2C, bus 1, address `0x3c`, `rotate` 1 |
 
-The module carries its own pull-up resistors, so all inputs use
-`pull_up = True` and need no external parts.
+All inputs use the internal pull-ups of the Pi.
 
 `close()` detaches the handlers before releasing a pin. The other order
 raises, because a handler still running touches a closed object.
@@ -62,8 +61,10 @@ measurements.
 `rest`, `glitch_ns` and `snap_ns` are parameters. A different encoder needs
 a new capture with `scripts/gpio_probe.py` and may need other values.
 
-The button has no such logic and does need a bounce time. It comes from
-`debounce_ms`, default 50, and applies to both edges.
+`PushButton` has no such logic and does need a bounce time. It comes from
+`debounce_ms`, default 50, and applies to both edges. A press calls the
+`DiscreteTrigger` callback and the `TwoState` callback with `True`. A release
+calls the `TwoState` callback with `False`.
 
 ## registry.py and bindings.py
 
@@ -78,7 +79,9 @@ the checks are in [ADR 0006](../../docs/decisions/0006-controls-schema.md).
 ## oled_display.py
 
 `luma` handles the SH1106 column offset, so the driver only has to pick the
-right device class.
+right device class. `rotate` turns the image in 90 degree steps clockwise.
+The driver rotates the image itself, because luma's own rotation breaks the
+row stride of the SH1106.
 
 `show()` draws into an off-screen canvas and transfers it in one go when the
 block ends. Drawing line by line straight to the display would flicker.

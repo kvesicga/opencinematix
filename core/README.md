@@ -33,6 +33,7 @@ registry.convert("iso", "800")               # 800
 | `parameters` | parameter definitions from `config/parameters.yaml` |
 | `modes` | sensor modes from `config/sensors/<sensor>.yaml` |
 | `default_mode` | mode to start with |
+| `packing` | `P` on Pi 4, `U` on Pi 5, from the sensor file |
 
 The sensor file is found through the `sensor` field of the parameter file, so
 swapping sensors means one changed line and a new file under
@@ -52,6 +53,9 @@ that are not in the configuration, such as `frameCount`. Those are normal in
 Redis, so an unknown key is not an error here.
 
 The `live` flag is declared here and enforced in `CameraState`.
+`needs_confirm(parameter)` reports the `confirm` flag, which the menu uses to
+write only on the second press. A parameter with `menu: false` is not shown
+in the menu.
 
 Not yet handled: shutter angle and shutter speed are coupled through the
 frame rate.

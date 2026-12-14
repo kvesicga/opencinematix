@@ -7,6 +7,16 @@ State the context, the options considered, the choice and the reason. A
 decision that turns out wrong gets a new record superseding the old one
 rather than an edit.
 
+| Id | Title |
+| -- | ----- |
+| [0001](0001-config-format.md) | YAML for configuration files |
+| [0002](0002-encoder-decoding.md) | Decode encoder detents per excursion from rest |
+| [0003](0003-menu-app-wiring.md) | Menu app wiring and control pins |
+| [0004](0004-display-render-thread.md) | Render the OLED on its own thread |
+| [0005](0005-menu-typography.md) | Small font, inverted selection, menu-only parameters |
+| [0006](0006-controls-schema.md) | Generic devices and bindings in controls.yaml |
+| [0007](0007-record-trigger.md) | Record trigger for photo and video |
+
 Open decisions carried over from the project plan:
 
 | Id | Question |
@@ -22,5 +32,4 @@ Known gaps in `config/parameters.yaml`:
 - Shutter angle and shutter speed are coupled in cinepi-raw
   (`shutter_s = 1 / (fps * 360 / shutter_a)`). Changing FPS changes the
   exposure time, so the menu has to recompute what it shows.
-- Selecting a mode has to write `width`, `height`, `bit_depth` and `packing`
-  to Redis, not a single key. cinepi-raw reads them separately.
+

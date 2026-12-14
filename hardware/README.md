@@ -1,6 +1,7 @@
 # hardware
 
-PCB and mechanical design files.
+PCB and mechanical design files. A custom PCB is planned. The folder is
+empty.
 
 Configure Git LFS before the first binary lands here, not after. Altium and
 Fusion files are large and version poorly as plain blobs.
