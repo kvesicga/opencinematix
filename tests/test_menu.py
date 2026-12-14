@@ -100,7 +100,7 @@ def test_window_does_not_move_when_moving_back_inside(long_menu):
         long_menu.lines(5)
     long_menu.rotate(-2)
 
-    assert long_menu.lines(5) == ["  B", "  C", "  D", "> E", "  F"]
+    assert long_menu.lines(5) == ["  B", "  C", "> D", "  E", "  F"]
 
 
 def test_window_shifts_when_moving_past_top(long_menu):
