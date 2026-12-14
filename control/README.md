@@ -153,10 +153,15 @@ change, outside its lock.
 - `start_video()` and `stop_video()` switch `is_recording` and track the
   running time.
 - `take_photo()` enters `photo` and waits for the next stats message with a
-  positive `framerate`. Then it sets `is_recording` true and stops the clip
-  after 1.5 frame periods (`1.5 / framerate`), so one frame is recorded.
+  positive `framerate`. It notes the time `t0` and the period
+  (`1 / framerate`). Half a period later (`PHOTO_START_PERIODS`) it sets
+  `is_recording` true. It stops the clip at `t0` plus 1.5 periods
+  (`PHOTO_STOP_PERIODS`), so one frame is recorded. Later stats messages
+  are ignored.
   If no stats message arrives within 1 s (`stats_timeout`), nothing is
   written, a warning is logged and the state returns to `idle`.
+- If the start write fails, the state returns to `idle` and no stop is
+  scheduled.
 - If the stop write fails, the state becomes `video`, so the next press
   stops the take.
 - A call that makes no sense in the current state is ignored. If the camera

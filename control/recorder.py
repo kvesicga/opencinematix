@@ -8,7 +8,12 @@ IDLE = "idle"
 PHOTO = "photo"
 VIDEO = "video"
 
-FRAMES_PER_PHOTO = 1.5
+PHOTO_START_PERIODS = 0.5
+PHOTO_STOP_PERIODS = 1.5
+
+WAITING_STATS = "waiting_stats"
+WAITING_START = "waiting_start"
+RECORDING = "recording"
 
 
 class Recorder:
@@ -22,7 +27,9 @@ class Recorder:
         self._listeners = []
         self._state = IDLE
         self._started_at = None
-        self._waiting = False
+        self._phase = None
+        self._t0 = None
+        self._period = None
         self._timer = None
         self._photo_id = 0
 
@@ -71,7 +78,7 @@ class Recorder:
 
             self._state = PHOTO
             self._photo_id += 1
-            self._waiting = True
+            self._phase = WAITING_STATS
             photo_id = self._photo_id
             self._arm(self.stats_timeout, lambda: self._no_stats(photo_id))
 
@@ -84,39 +91,52 @@ class Recorder:
             return
 
         with self._lock:
-            if self._state != PHOTO or not self._waiting:
+            if self._state != PHOTO or self._phase != WAITING_STATS:
                 return
 
-            self._waiting = False
             self._cancel_timer()
-
-            if not self._set(True):
-                self._state = IDLE
-            else:
-                photo_id = self._photo_id
-                self._arm(FRAMES_PER_PHOTO / framerate, lambda: self._stop_photo(photo_id))
-                return
-
-        self._notify()
+            self._t0 = self.clock()
+            self._period = 1 / framerate
+            self._phase = WAITING_START
+            photo_id = self._photo_id
+            self._arm(PHOTO_START_PERIODS * self._period, lambda: self._start_photo(photo_id))
 
     def _no_stats(self, photo_id):
         with self._lock:
-            if self._state != PHOTO or photo_id != self._photo_id or not self._waiting:
+            if not self._is_current(photo_id, WAITING_STATS):
                 return
 
             logger.warning("no stats within %s s, ending photo", self.stats_timeout)
-            self._waiting = False
             self._timer = None
+            self._phase = None
             self._state = IDLE
+
+        self._notify()
+
+    def _start_photo(self, photo_id):
+        with self._lock:
+            if not self._is_current(photo_id, WAITING_START):
+                return
+
+            self._timer = None
+            if not self._set(True):
+                self._phase = None
+                self._state = IDLE
+            else:
+                self._phase = RECORDING
+                delay = max(0, self._t0 + PHOTO_STOP_PERIODS * self._period - self.clock())
+                self._arm(delay, lambda: self._stop_photo(photo_id))
+                return
 
         self._notify()
 
     def _stop_photo(self, photo_id):
         with self._lock:
-            if self._state != PHOTO or photo_id != self._photo_id or self._waiting:
+            if not self._is_current(photo_id, RECORDING):
                 return
 
             self._timer = None
+            self._phase = None
             if self._set(False):
                 self._state = IDLE
             else:
@@ -124,6 +144,9 @@ class Recorder:
                 self._started_at = self.clock()
 
         self._notify()
+
+    def _is_current(self, photo_id, phase):
+        return self._state == PHOTO and photo_id == self._photo_id and self._phase == phase
 
     def _arm(self, delay, callback):
         self._timer = self.timer_factory(delay, callback)
