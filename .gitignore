@@ -15,6 +15,7 @@ build/
 # --- Runtime artefacts ----------------------------------------------------
 # Footage never belongs in the repo: one minute of 12-bit DNG is several GB.
 *.log
+.lgd-nfy*
 *.dng
 *.mp4
 /footage/

@@ -14,8 +14,9 @@ selection can leave the screen.
 The PSH button of the combo board does not switch. Until the custom PCB
 exists, a separate button on the same pin acts as menu press.
 
-Encoder callbacks arrive on the lgpio thread. Button callbacks arrive on a
-gpiozero thread. Both change the controller.
+Encoder and button callbacks both arrive on the single lgpio notify thread.
+gpiozero uses lgpio underneath. An exception that escapes a callback ends
+that thread, and all input stops.
 
 ## Options
 
@@ -42,7 +43,8 @@ passes the capacity through.
 
 `ui/app.py` holds a `MenuApp` that receives rotate and press events,
 applies them to the controller under one lock and redraws the display.
-An error from the camera layer is logged and does not stop the app.
+An error from the camera layer or the display is logged and does not stop
+the app.
 `python3 -m ui.app` builds the real devices from the config and runs until
 interrupted.
 
