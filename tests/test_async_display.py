@@ -11,8 +11,10 @@ TIMEOUT = 2
 class FakeSurface:
     capacity = 7
 
-    def __init__(self, block_first = False, fail_first = None):
+    def __init__(self, block_first = False, fail_first = None, fail_lines = None):
         self.drawn = []
+        self.actions = []
+        self.fail_lines = fail_lines
         self.attempts = 0
         self.clears = 0
         self.closes = 0
@@ -34,12 +36,17 @@ class FakeSurface:
             self.gate.wait(TIMEOUT)
         if self.fail_first is not None and attempt == 1:
             raise self.fail_first
+        if self.fail_lines is not None and list(lines) == self.fail_lines:
+            self.fail_lines = None
+            raise OSError("i2c")
         with self.cond:
             self.drawn.append(list(lines))
+            self.actions.append(("show", list(lines)))
             self.cond.notify_all()
 
     def clear(self):
         self.clears += 1
+        self.actions.append(("clear",))
         self.cleared.set()
 
     def close(self):
@@ -225,3 +232,31 @@ def test_clear_waits_for_draw_in_progress(make):
     surface.gate.set()
     assert surface.cleared.wait(TIMEOUT)
     thread.join(TIMEOUT)
+
+
+def test_failed_draw_resets_shown_state(make):
+    surface, display = make(fail_lines = ["B"])
+    display.show(["A"])
+    assert surface.wait_draws(1)
+    display.show(["B"])
+    assert surface.wait_attempts(2)
+    display.show(["A"])
+    assert surface.wait_draws(2)
+    assert surface.drawn == [["A"], ["A"]]
+
+
+def test_clear_drops_pending_frame(make):
+    surface, display = make(block_first = True)
+    display.show(["A"])
+    assert surface.started.wait(TIMEOUT)
+    display.show(["B"])
+    thread = threading.Thread(target = display.clear, daemon = True)
+    thread.start()
+    thread.join(0.2)
+    assert thread.is_alive()
+    surface.gate.set()
+    assert surface.cleared.wait(TIMEOUT)
+    thread.join(TIMEOUT)
+    assert not surface.wait_draws(2, 0.3)
+    assert ["B"] not in surface.drawn
+    assert surface.actions[-1] == ("clear",)

@@ -674,16 +674,42 @@ def test_main_wraps_display_in_async_display(app_module, hw, monkeypatch):
     assert captured[0].capacity == 5
 
 
-def test_main_cleanup_order(app_module, hw):
+def test_main_cleanup_order(app_module, hw, monkeypatch):
+    real = app_module.MenuApp
+
+    class LoggedApp(real):
+        def close(self):
+            hw.log.append("app.close")
+            super().close()
+
+    monkeypatch.setattr(app_module, "MenuApp", LoggedApp)
     app_module.main(stop_on_show(hw))
 
     start = hw.log.index("display.show")
     assert hw.log[start + 1:] == [
+        "app.close",
         "encoder.close",
         "button.close",
         "display.clear",
         "display.close",
     ]
+
+
+def test_main_clears_through_async_display(app_module, hw, monkeypatch):
+    from ui.async_display import AsyncDisplay
+
+    calls = []
+    real = AsyncDisplay.clear
+
+    def spy(self):
+        calls.append(self)
+        real(self)
+
+    monkeypatch.setattr(AsyncDisplay, "clear", spy)
+    app_module.main(stop_on_show(hw))
+
+    assert len(calls) == 1
+    assert hw.log[-2:] == ["display.clear", "display.close"]
 
 
 def test_main_no_show_after_clear(app_module, hw):
@@ -850,3 +876,94 @@ def test_main_default_stop_is_set_by_signal(app_module, hw, monkeypatch, signum)
     assert not thread.is_alive()
     assert errors == []
     assert hw.log[-1] == "display.close"
+
+
+class FakeSignals:
+    def __init__(self, hw, monkeypatch):
+        self.hw = hw
+        self.calls = []
+        self.current = {
+            signal.SIGINT: "original-int",
+            signal.SIGTERM: "original-term",
+        }
+        monkeypatch.setattr(signal, "signal", self.signal)
+        monkeypatch.setattr(signal, "getsignal", lambda number: self.current[number])
+
+    def signal(self, number, handler):
+        self.hw.log.append("signal")
+        self.calls.append((number, handler))
+        previous = self.current[number]
+        self.current[number] = handler
+        return previous
+
+
+def run_main_until_signalled(app_module, signals):
+    errors = []
+
+    def run():
+        try:
+            app_module.main()
+        except BaseException as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target = run, daemon = True)
+    thread.start()
+    deadline = time.time() + 5
+    while time.time() < deadline and not (
+        callable(signals.current[signal.SIGINT]) and thread.is_alive()
+    ):
+        time.sleep(0.01)
+    assert callable(signals.current[signal.SIGINT])
+    signals.current[signal.SIGINT](signal.SIGINT, None)
+    thread.join(timeout = 5)
+    assert not thread.is_alive()
+    assert errors == []
+
+
+def test_main_installs_no_handlers_when_construction_fails(app_module, hw, monkeypatch):
+    signals = FakeSignals(hw, monkeypatch)
+    hw.fail["button.new"] = RuntimeError("busy")
+
+    with pytest.raises(RuntimeError, match = "busy"):
+        app_module.main()
+
+    assert signals.calls == []
+
+
+def test_main_installs_no_handlers_when_display_fails(app_module, hw, monkeypatch):
+    signals = FakeSignals(hw, monkeypatch)
+    hw.fail["display.new"] = OSError("no i2c")
+
+    with pytest.raises(OSError, match = "no i2c"):
+        app_module.main()
+
+    assert signals.calls == []
+
+
+def test_main_installs_handlers_after_devices_are_built(app_module, hw, monkeypatch):
+    signals = FakeSignals(hw, monkeypatch)
+    run_main_until_signalled(app_module, signals)
+
+    first = hw.log.index("signal")
+    assert first > hw.log.index("display.new")
+    assert first > hw.log.index("encoder.new")
+    assert first > hw.log.index("button.new")
+    installed = {number for number, handler in signals.calls if callable(handler)}
+    assert installed == {signal.SIGINT, signal.SIGTERM}
+
+
+def test_main_restores_previous_handlers(app_module, hw, monkeypatch):
+    signals = FakeSignals(hw, monkeypatch)
+    run_main_until_signalled(app_module, signals)
+
+    assert signals.current == {
+        signal.SIGINT: "original-int",
+        signal.SIGTERM: "original-term",
+    }
+
+
+def test_main_with_explicit_stop_leaves_handlers_alone(app_module, hw, monkeypatch):
+    signals = FakeSignals(hw, monkeypatch)
+    app_module.main(stopped())
+
+    assert signals.calls == []

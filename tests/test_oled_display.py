@@ -4,28 +4,26 @@ import types
 from contextlib import contextmanager
 
 import pytest
+from PIL import Image
 
 NATIVE_WIDTH = 128
 NATIVE_HEIGHT = 64
 
 
-class FakeDraw:
-    def __init__(self):
-        self.texts = []
-
-    def text(self, position, text, **kwargs):
-        self.texts.append((position, text, kwargs))
-
-
 class FakeSh1106:
-    def __init__(self, serial, rotate = 0):
+    def __init__(self, serial, **kwargs):
         self.serial = serial
-        self.rotate = rotate
-        swapped = rotate in (1, 3)
-        self.width = NATIVE_HEIGHT if swapped else NATIVE_WIDTH
-        self.height = NATIVE_WIDTH if swapped else NATIVE_HEIGHT
+        self.kwargs = kwargs
+        self.width = NATIVE_WIDTH
+        self.height = NATIVE_HEIGHT
+        self.mode = "1"
+        self.size = (NATIVE_WIDTH, NATIVE_HEIGHT)
+        self.displayed = []
         self.clears = 0
         self.cleanups = 0
+
+    def display(self, image):
+        self.displayed.append(image)
 
     def clear(self):
         self.clears += 1
@@ -36,7 +34,6 @@ class FakeSh1106:
 
 @pytest.fixture
 def driver(monkeypatch):
-    draws = []
     i2c_calls = []
 
     def i2c(**kwargs):
@@ -45,9 +42,8 @@ def driver(monkeypatch):
 
     @contextmanager
     def canvas(device):
-        draw = FakeDraw()
-        draws.append(draw)
-        yield draw
+        raise AssertionError("canvas must not be used")
+        yield
 
     modules = {
         "luma": types.ModuleType("luma"),
@@ -67,20 +63,20 @@ def driver(monkeypatch):
     name = "core.hal.drivers.oled_display"
     sys.modules.pop(name, None)
     module = importlib.import_module(name)
-    module.draws = draws
     module.i2c_calls = i2c_calls
     yield module
     sys.modules.pop(name, None)
 
 
-def test_rotate_is_passed_to_device(driver):
-    display = driver.OledDisplay(address = 0x3c, port = 1, line_height = 12, rotate = 1)
-    assert display.device.rotate == 1
+@pytest.mark.parametrize("rotate", [0, 1, 2, 3])
+def test_device_is_created_without_rotation(driver, rotate):
+    display = driver.OledDisplay(rotate = rotate)
+    assert display.device.kwargs.get("rotate", 0) == 0
 
 
-def test_default_rotate_is_zero(driver):
+def test_default_rotate_creates_native_device(driver):
     display = driver.OledDisplay()
-    assert display.device.rotate == 0
+    assert display.device.kwargs.get("rotate", 0) == 0
 
 
 def test_address_and_port_reach_bus(driver):
@@ -88,48 +84,91 @@ def test_address_and_port_reach_bus(driver):
     assert driver.i2c_calls == [{"port": 3, "address": 0x3d}]
 
 
-def test_capacity_unrotated(driver):
-    display = driver.OledDisplay(line_height = 12, rotate = 0)
-    assert display.capacity == 5
+@pytest.mark.parametrize("rotate, capacity", [(0, 5), (1, 10), (2, 5), (3, 10)])
+def test_capacity_follows_rotated_height(driver, rotate, capacity):
+    display = driver.OledDisplay(line_height = 12, rotate = rotate)
+    assert display.capacity == capacity
 
 
-def test_capacity_rotated(driver):
+def portrait(image, rotate):
+    return image.rotate(90 * rotate, expand = True)
+
+
+@pytest.mark.parametrize("rotate", [0, 1, 2, 3])
+def test_show_displays_one_native_image(driver, rotate):
+    display = driver.OledDisplay(rotate = rotate)
+    display.show(["#####"])
+    assert len(display.device.displayed) == 1
+    image = display.device.displayed[0]
+    assert image.size == (NATIVE_WIDTH, NATIVE_HEIGHT)
+    assert image.mode == "1"
+
+
+def test_each_show_displays_once(driver):
+    display = driver.OledDisplay(rotate = 1)
+    display.show(["a"])
+    display.show(["b"])
+    assert len(display.device.displayed) == 2
+
+
+@pytest.mark.parametrize("rotate", [0, 1, 2, 3])
+def test_first_line_is_lit_in_top_rows_of_rotated_frame(driver, rotate):
+    display = driver.OledDisplay(line_height = 12, rotate = rotate)
+    display.show(["#####"])
+    frame = portrait(display.device.displayed[0], rotate)
+    expected = (64, 128) if rotate in (1, 3) else (128, 64)
+    assert frame.size == expected
+    assert frame.getbbox() is not None
+    width, height = frame.size
+    assert frame.getbbox()[3] <= 12
+    assert frame.crop((0, height // 2, width, height)).getbbox() is None
+
+
+def test_rotate_one_native_image_is_not_top_aligned(driver):
     display = driver.OledDisplay(line_height = 12, rotate = 1)
-    assert display.capacity == 10
+    display.show(["#####"])
+    native = display.device.displayed[0]
+    assert native.getbbox() is not None
+    assert native.getbbox()[2] >= NATIVE_WIDTH - 12
 
 
-def test_capacity_rotated_three_quarters(driver):
-    display = driver.OledDisplay(line_height = 12, rotate = 3)
-    assert display.capacity == 10
-
-
-def test_show_draws_lines_at_line_height_steps(driver):
-    display = driver.OledDisplay(line_height = 12)
-    display.show(["a", "b", "c"])
-    texts = driver.draws[0].texts
-    assert [(p, t) for p, t, _ in texts] == [((0, 0), "a"), ((0, 12), "b"), ((0, 24), "c")]
-
-
-def test_show_draws_at_most_capacity_lines(driver):
-    display = driver.OledDisplay(line_height = 12, rotate = 0)
-    display.show([str(i) for i in range(20)])
-    texts = driver.draws[0].texts
-    assert len(texts) == 5
-    assert texts[-1][0] == (0, 48)
-
-
-def test_show_uses_rotated_capacity(driver):
+def test_second_line_is_below_first(driver):
     display = driver.OledDisplay(line_height = 12, rotate = 1)
-    display.show([str(i) for i in range(20)])
-    texts = driver.draws[0].texts
-    assert len(texts) == 10
-    assert texts[-1][0] == (0, 108)
+    display.show(["", "#####"])
+    frame = portrait(display.device.displayed[0], 1)
+    box = frame.getbbox()
+    assert box is not None
+    assert box[1] >= 12
+    assert box[3] <= 24
+
+
+def test_empty_lines_draw_blank_image(driver):
+    display = driver.OledDisplay(rotate = 1)
+    display.show([])
+    assert len(display.device.displayed) == 1
+    assert display.device.displayed[0].getbbox() is None
+
+
+def test_previous_frame_does_not_leak_into_next(driver):
+    display = driver.OledDisplay(rotate = 1)
+    display.show(["#####", "#####"])
+    display.show([])
+    assert display.device.displayed[1].getbbox() is None
+
+
+@pytest.mark.parametrize("rotate, limit", [(0, 60), (1, 120), (2, 60), (3, 120)])
+def test_lines_beyond_capacity_are_not_drawn(driver, rotate, limit):
+    display = driver.OledDisplay(line_height = 12, rotate = rotate)
+    display.show(["#####"] * 20)
+    frame = portrait(display.device.displayed[0], rotate)
+    assert frame.getbbox()[3] <= limit
 
 
 def test_show_honours_custom_line_height(driver):
-    display = driver.OledDisplay(line_height = 16)
-    display.show(["a", "b"])
-    assert [p for p, _, _ in driver.draws[0].texts] == [(0, 0), (0, 16)]
+    display = driver.OledDisplay(line_height = 16, rotate = 1)
+    display.show(["", "#####"])
+    frame = portrait(display.device.displayed[0], 1)
+    assert frame.getbbox()[1] >= 16
 
 
 def test_clear_passes_through(driver):
