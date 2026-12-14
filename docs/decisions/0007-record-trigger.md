@@ -82,12 +82,14 @@ the button. State is `idle`, `photo` or `video`.
   the start time from an injected clock.
 - `stop_video()` sets it false.
 - `take_photo()` enters `photo` and waits for the next stats message.
-  That message marks a frame that has just been processed. cinepi-raw
-  checks `is_recording` once per frame, right after it publishes the
-  stats, so a start written now takes effect on the next frame. The
-  recorder sets `is_recording` true and arms a timer for 1.5 frame periods.
-  The stop then lands between the first and the second recorded frame,
-  with half a period of margin on both sides.
+  cinepi-raw publishes the stats of a frame and checks `is_recording`
+  right after, in the same loop pass. A write that answers the stats at
+  once races that check. So the recorder takes the arrival of the stats
+  as the frame time and works from there. At half a frame period it sets
+  `is_recording` true, which the next frame picks up. At one and a half
+  periods it sets it false, between the first and the second recorded
+  frame. Both writes have half a period of margin. The stop time is
+  measured from the stats, so a slow start write does not shift it.
 - The frame period is `1 / framerate` from that stats message, the rate
   the sensor actually runs at. Shutter angle does not enter it: at any
   angle up to 360 degrees the exposure fits inside one frame period.
@@ -95,7 +97,8 @@ the button. State is `idle`, `photo` or `video`.
   to `idle`. If that stop fails, the state becomes `video`. The status row
   then shows the take that is still running, and the next press stops it.
 - If no stats message arrives within 1 s, nothing is written, a warning is
-  logged and the state returns to `idle`. The camera is not running.
+  logged and the state returns to `idle`. The camera is not running. This
+  assumes a frame rate above 1 fps.
 - A stats message without a positive `framerate` is skipped.
 - Each call is ignored in a state where it makes no sense.
 - If `CameraState.set` raises, the error is logged and the state does not
@@ -132,9 +135,14 @@ A photo is a clip folder with one DNG, next to the video clips. A
 real still command in cinepi-raw would replace this without touching the
 gesture or the display.
 
-A photo should give exactly one DNG. Timing jitter beyond half a frame
-period, about 8 ms at 60 fps, can give two. This needs a check on the
-hardware at the lowest and the highest frame rate.
+A photo should give exactly one DNG. A delay beyond half a frame period,
+about 8 ms at 60 fps, in delivering the stats or a write can give zero or
+two. This needs a check on the hardware at the lowest and the highest
+frame rate.
+
+cinepi-raw ignores `is_recording` while no medium is mounted at
+`/media/RAW`. A photo or a video then records nothing, and the recorder
+cannot tell. Detecting this is left for later.
 
 `Recorder` holds its lock while it writes to Redis. A stalled Redis
 therefore also stalls redraws of the status row. Redis is local, so this
