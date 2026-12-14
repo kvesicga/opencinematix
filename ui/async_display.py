@@ -13,6 +13,7 @@ class AsyncDisplay:
         self._draw_lock = threading.Lock()
         self._pending = None
         self._shown = None
+        self._generation = 0
         self._closed = False
         self._worker = threading.Thread(target = self._run, daemon = True)
         self._worker.start()
@@ -29,6 +30,9 @@ class AsyncDisplay:
             self._cond.notify()
 
     def clear(self):
+        with self._cond:
+            self._pending = None
+            self._generation += 1
         with self._draw_lock:
             self.surface.clear()
             with self._cond:
@@ -48,15 +52,18 @@ class AsyncDisplay:
                 if self._closed:
                     return
                 lines = self._pending
+                generation = self._generation
                 self._pending = None
             with self._draw_lock:
                 with self._cond:
-                    if lines == self._shown:
+                    if generation != self._generation or lines == self._shown:
                         continue
                 try:
                     self.surface.show(lines)
                 except Exception:
                     logger.exception("display update failed")
+                    with self._cond:
+                        self._shown = None
                     continue
                 with self._cond:
                     self._shown = lines
