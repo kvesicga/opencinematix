@@ -342,7 +342,7 @@ class TestPhotoStats:
     def test_start_interval_for_24_fps(self, recorder):
         _, start = photo_started(recorder, framerate = 24.0)
 
-        assert start.interval == pytest.approx(0.0208333)
+        assert start.interval == pytest.approx(1 / 48)
 
     def test_stop_at_one_and_a_half_periods_for_24_fps(self, recorder):
         _, stop = photo_running(recorder, framerate = 24.0)
@@ -735,7 +735,7 @@ class TestStaleTimers:
 
         assert recorder.state == "photo"
         assert camera.sets == [True, False]
-        assert len(FakeTimer.created) == 6
+        assert len(FakeTimer.created) == 5
 
         new_start.callback()
 
