@@ -612,10 +612,16 @@ def test_main_closes_app_before_devices(app_module, hw):
 
 def test_main_callbacks_work_before_close(app_module, hw):
     stop = threading.Event()
+    fired = threading.Event()
 
-    def after_start():
+    def notify_thread():
         hw.callbacks["delta"](1)
         stop.set()
+
+    def after_start():
+        if not fired.is_set():
+            fired.set()
+            threading.Thread(target = notify_thread, daemon = True).start()
 
     hw.show_hook = after_start
     app_module.main(stop)
