@@ -73,88 +73,57 @@ def write_yaml(tmp_path, data):
     return str(path)
 
 
-VALID = {
-    "menu": {
-        "encoder": {"pin_a": 17, "pin_b": 27, "rest": [0, 1]},
-        "press": {"pin": 5},
-        "display": {"port": 1, "address": 0x3c},
+def test_targets_declared(app_module):
+    assert app_module.TARGETS == {
+        "menu.rotate": ("RelativeDelta", True),
+        "menu.press": ("DiscreteTrigger", True),
+        "menu.display": ("TextSurface", True),
+        "recording.trigger": ("TwoState", False),
     }
-}
 
 
-def test_load_controls_real_file(app_module):
-    controls = app_module.load_controls(CONFIG)
-
-    assert controls["encoder"]["pin_a"] == 17
-    assert controls["encoder"]["pin_b"] == 27
-    assert controls["press"]["pin"] == 22
-    assert controls["display"]["port"] == 1
-    assert controls["display"]["rotate"] == 1
+def test_old_menu_loader_is_gone(app_module):
+    assert not hasattr(app_module, "SECTIONS")
 
 
-def test_load_controls_default_path(app_module):
-    assert app_module.load_controls() == app_module.load_controls(CONFIG)
+def test_real_controls_file_loads(app_module):
+    from core.hal.bindings import load_controls
+
+    controls = load_controls(CONFIG, app_module.TARGETS)
+
+    assert controls.devices == {
+        "menu_encoder": {
+            "driver": "rotary_encoder",
+            "config": {"pin_a": 17, "pin_b": 27, "rest": (0, 1)},
+        },
+        "menu_button": {
+            "driver": "push_button",
+            "config": {"pin": 22, "debounce_ms": 50},
+        },
+        "rec_button": {
+            "driver": "push_button",
+            "config": {"pin": 5, "debounce_ms": 50},
+        },
+        "oled": {
+            "driver": "oled_display",
+            "config": {"port": 1, "address": 0x3c, "rotate": 1},
+        },
+    }
+    assert controls.bindings == {
+        "menu.rotate": {"device": "menu_encoder", "options": {}},
+        "menu.press": {"device": "menu_button", "options": {}},
+        "menu.display": {"device": "oled", "options": {}},
+        "recording.trigger": {"device": "rec_button", "options": {"hold_ms": 500}},
+    }
 
 
-def test_load_controls_rest_is_tuple(app_module):
-    rest = app_module.load_controls(CONFIG)["encoder"]["rest"]
+def test_real_controls_values_have_expected_types(app_module):
+    from core.hal.bindings import load_controls
 
-    assert rest == (0, 1)
-    assert isinstance(rest, tuple)
+    controls = load_controls(CONFIG, app_module.TARGETS)
 
-
-def test_load_controls_address_is_int(app_module):
-    address = app_module.load_controls(CONFIG)["display"]["address"]
-
-    assert address == 0x3c
-    assert isinstance(address, int)
-
-
-def test_load_controls_tmp_file(app_module, tmp_path):
-    controls = app_module.load_controls(write_yaml(tmp_path, VALID))
-
-    assert controls["encoder"]["rest"] == (0, 1)
-    assert controls["press"] == {"pin": 5}
-    assert controls["display"]["port"] == 1
-
-
-def test_load_controls_display_without_rotate(app_module, tmp_path):
-    controls = app_module.load_controls(write_yaml(tmp_path, VALID))
-
-    assert "rotate" not in controls["display"]
-    assert controls["display"]["port"] == 1
-
-
-def test_load_controls_display_rotate_passthrough(app_module, tmp_path):
-    data = {"menu": {**VALID["menu"], "display": {"port": 1, "address": 0x3c, "rotate": 3}}}
-
-    controls = app_module.load_controls(write_yaml(tmp_path, data))
-
-    assert controls["display"]["rotate"] == 3
-
-
-def test_load_controls_missing_menu(app_module, tmp_path):
-    path = write_yaml(tmp_path, {"other": {}})
-
-    with pytest.raises(ValueError, match = "menu"):
-        app_module.load_controls(path)
-
-
-def test_load_controls_empty_file(app_module, tmp_path):
-    path = tmp_path / "controls.yaml"
-    path.write_text("")
-
-    with pytest.raises(ValueError, match = "menu"):
-        app_module.load_controls(str(path))
-
-
-@pytest.mark.parametrize("section", ["encoder", "press", "display"])
-def test_load_controls_missing_section(app_module, tmp_path, section):
-    data = {"menu": {k: v for k, v in VALID["menu"].items() if k != section}}
-    path = write_yaml(tmp_path, data)
-
-    with pytest.raises(ValueError, match = section):
-        app_module.load_controls(path)
+    assert isinstance(controls.devices["menu_encoder"]["config"]["rest"], tuple)
+    assert isinstance(controls.devices["oled"]["config"]["address"], int)
 
 
 def test_start_renders_once(app, controller, display):
@@ -481,6 +450,253 @@ def test_close_waits_for_callback_in_flight(app_module, display):
     assert display.shown == [["a", "b"]]
 
 
+class FakeRecorder:
+    def __init__(self, state = "idle", elapsed = 0):
+        self.state = state
+        self.seconds = elapsed
+        self.listeners = []
+
+    def add_listener(self, callback):
+        self.listeners.append(callback)
+
+    def elapsed(self):
+        return self.seconds
+
+
+def make_app(app_module, controller, display, state = "idle", elapsed = 0):
+    recorder = FakeRecorder(state, elapsed)
+    return app_module.MenuApp(controller, display, recorder), recorder
+
+
+def test_app_registers_refresh_as_listener(app_module, controller, display):
+    app, recorder = make_app(app_module, controller, display)
+
+    assert recorder.listeners == [app.refresh]
+
+
+def test_app_without_recorder_still_works(app_module, controller, display):
+    app = app_module.MenuApp(controller, display, None)
+    app.start()
+
+    assert controller.calls == [("view", 5)]
+    assert display.selections == [1]
+
+
+def test_idle_recorder_renders_plain_menu(app_module, controller, display):
+    app, _ = make_app(app_module, controller, display)
+    app.start()
+
+    assert controller.calls == [("view", 5)]
+    assert display.shown == [["a", "b"]]
+    assert display.selections == [1]
+
+
+def test_video_renders_status_row_above_menu(app_module, controller, display):
+    app, _ = make_app(app_module, controller, display, "video", 75.9)
+    app.start()
+
+    assert controller.calls == [("view", 4)]
+    assert display.shown == [["REC 01:15", "a", "b"]]
+    assert display.selections == [(0, 2)]
+
+
+def test_photo_renders_photo_status(app_module, controller, display):
+    app, _ = make_app(app_module, controller, display, "photo")
+    app.start()
+
+    assert controller.calls == [("view", 4)]
+    assert display.shown == [["PHOTO", "a", "b"]]
+    assert display.selections == [(0, 2)]
+
+
+@pytest.mark.parametrize("state", ["video", "photo"])
+def test_status_row_without_selection(app_module, display, state):
+    controller = FakeController(selected = None)
+    app, _ = make_app(app_module, controller, display, state)
+    app.render()
+
+    assert display.selections == [(0,)]
+
+
+def test_status_row_with_selection_zero(app_module, display):
+    controller = FakeController(selected = 0)
+    app, _ = make_app(app_module, controller, display, "video")
+    app.render()
+
+    assert display.selections == [(0, 1)]
+
+
+def test_status_row_uses_display_capacity_minus_one(app_module, controller):
+    display = FakeDisplay()
+    display.capacity = 3
+    app, _ = make_app(app_module, controller, display, "video")
+    app.render()
+
+    assert controller.calls == [("view", 2)]
+
+
+@pytest.mark.parametrize(
+    "seconds, text",
+    [
+        (0, "REC 00:00"),
+        (0.9, "REC 00:00"),
+        (5, "REC 00:05"),
+        (59.9, "REC 00:59"),
+        (60, "REC 01:00"),
+        (75.9, "REC 01:15"),
+        (3599, "REC 59:59"),
+        (6000, "REC 100:00"),
+    ],
+)
+def test_video_status_text(app_module, controller, display, seconds, text):
+    app, _ = make_app(app_module, controller, display, "video", seconds)
+    app.render()
+
+    assert display.shown[0][0] == text
+
+
+def test_status_follows_recorder_state(app_module, controller, display):
+    app, recorder = make_app(app_module, controller, display, "video", 1)
+    app.render()
+    recorder.state = "idle"
+    app.render()
+
+    assert display.shown == [["REC 00:01", "a", "b"], ["a", "b"]]
+    assert display.selections == [(0, 2), 1]
+
+
+def test_rotate_while_recording_uses_reduced_capacity(app_module, controller, display):
+    app, _ = make_app(app_module, controller, display, "video", 0)
+    app.rotate(1)
+
+    assert controller.calls == [("rotate", 1), ("view", 4)]
+    assert display.shown == [["REC 00:00", "a", "b"]]
+
+
+def test_refresh_renders_when_idle(app_module, controller, display):
+    app, _ = make_app(app_module, controller, display)
+    app.refresh()
+
+    assert controller.calls == [("view", 5)]
+    assert display.shown == [["a", "b"]]
+
+
+def test_refresh_renders_status_when_recording(app_module, controller, display):
+    app, _ = make_app(app_module, controller, display, "photo")
+    app.refresh()
+
+    assert display.shown == [["PHOTO", "a", "b"]]
+
+
+def test_refresh_does_nothing_after_close(app_module, controller, display):
+    app, _ = make_app(app_module, controller, display, "video")
+    app.close()
+    app.refresh()
+
+    assert controller.calls == []
+    assert display.shown == []
+
+
+def test_refresh_error_is_logged_not_raised(app_module, controller, caplog):
+    error = OSError("i2c")
+    app, _ = make_app(app_module, controller, FlakyDisplay(error))
+
+    with caplog.at_level(logging.ERROR, logger = "ui.app"):
+        app.refresh()
+
+    records = error_records(caplog)
+    assert records
+    assert records[0].exc_info[1] is error
+
+
+def test_refresh_error_does_not_block_lock(app_module, controller):
+    app, _ = make_app(app_module, controller, FlakyDisplay(OSError("i2c")))
+    app.refresh()
+
+    assert app.lock.acquire(timeout = 1)
+    app.lock.release()
+
+
+def test_refresh_waits_for_lock(app_module, controller, display):
+    app, _ = make_app(app_module, controller, display, "video")
+    app.lock.acquire()
+    thread = threading.Thread(target = app.refresh)
+    thread.start()
+    thread.join(timeout = 0.3)
+    try:
+        assert thread.is_alive()
+        assert display.shown == []
+    finally:
+        app.lock.release()
+    thread.join(timeout = 5)
+
+    assert not thread.is_alive()
+    assert len(display.shown) == 1
+
+
+def test_recorder_listener_redraws(app_module, controller, display):
+    app, recorder = make_app(app_module, controller, display)
+    recorder.state = "video"
+    recorder.listeners[0]()
+
+    assert display.shown == [["REC 00:00", "a", "b"]]
+
+
+@pytest.mark.parametrize("state", ["video", "photo"])
+def test_tick_renders_while_recording(app_module, controller, display, state):
+    app, _ = make_app(app_module, controller, display, state)
+    app.tick()
+    app.tick()
+
+    assert controller.calls == [("view", 4), ("view", 4)]
+    assert len(display.shown) == 2
+
+
+def test_tick_follows_elapsed_time(app_module, controller, display):
+    app, recorder = make_app(app_module, controller, display, "video", 1)
+    app.tick()
+    recorder.seconds = 2
+    app.tick()
+
+    assert [lines[0] for lines in display.shown] == ["REC 00:01", "REC 00:02"]
+
+
+def test_tick_does_nothing_when_idle(app_module, controller, display):
+    app, _ = make_app(app_module, controller, display)
+    app.tick()
+
+    assert controller.calls == []
+    assert display.shown == []
+
+
+def test_tick_does_nothing_without_recorder(app, controller, display):
+    app.tick()
+
+    assert controller.calls == []
+    assert display.shown == []
+
+
+def test_tick_does_nothing_after_close(app_module, controller, display):
+    app, _ = make_app(app_module, controller, display, "video")
+    app.close()
+    app.tick()
+
+    assert controller.calls == []
+    assert display.shown == []
+
+
+def test_tick_error_is_logged_not_raised(app_module, controller, caplog):
+    error = OSError("i2c")
+    app, _ = make_app(app_module, controller, FlakyDisplay(error), "video")
+
+    with caplog.at_level(logging.ERROR, logger = "ui.app"):
+        app.tick()
+
+    records = error_records(caplog)
+    assert records
+    assert records[0].exc_info[1] is error
+
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -496,25 +712,37 @@ class Hardware:
         self.clear_while_drawing = False
         self.display_kwargs = None
         self.rotations = 0
-
-
-def make_device(hw, name, methods):
-    def record(method):
-        def run(self, *args, **kwargs):
-            hw.log.append(f"{name}.{method}")
-            error = hw.fail.get(f"{name}.{method}")
-            if error:
-                raise error
-        return run
-
-    attrs = {m: record(m) for m in methods}
-    return type(name, (), attrs)
+        self.close_probe = None
+        self.views = []
+        self.rec_state = "idle"
+        self.rec_elapsed = 0
+        self.recorder = None
+        self.client = None
+        self.trigger = None
+        self.device_kwargs = {}
 
 
 @pytest.fixture
 def hw(monkeypatch):
     hw = Hardware()
     monkeypatch.chdir(ROOT)
+
+    def device_hooks(name):
+        def new():
+            hw.log.append(f"{name}.new")
+            error = hw.fail.get(f"{name}.new")
+            if error:
+                raise error
+
+        def close():
+            hw.log.append(f"{name}.close")
+            if hw.close_probe:
+                hw.close_probe()
+            error = hw.fail.get(f"{name}.close")
+            if error:
+                raise error
+
+        return new, close
 
     class Registry:
         def __init__(self, *args, **kwargs):
@@ -523,10 +751,48 @@ def hw(monkeypatch):
     class Client:
         def __init__(self, *args, **kwargs):
             hw.log.append("client")
+            hw.client = self
+            self.on_stats = None
 
     class Camera:
         def __init__(self, *args, **kwargs):
             hw.log.append("camera")
+
+    class Recorder:
+        def __init__(self, camera, *args, **kwargs):
+            hw.log.append("recorder")
+            hw.recorder = self
+            self.camera = camera
+            self.listeners = []
+
+        @property
+        def state(self):
+            return hw.rec_state
+
+        def elapsed(self):
+            return hw.rec_elapsed
+
+        def add_listener(self, callback):
+            self.listeners.append(callback)
+
+        def handle_stats(self, data):
+            hw.log.append("recorder.stats")
+
+    class RecordTrigger:
+        def __init__(self, recorder, hold_ms = 500, **kwargs):
+            hw.log.append("trigger.new")
+            hw.trigger = self
+            self.recorder = recorder
+            self.hold_ms = hold_ms
+
+        def on_state(self, pressed):
+            hw.log.append(f"trigger.on_state.{pressed}")
+
+        def close(self):
+            hw.log.append("trigger.close")
+            error = hw.fail.get("trigger.close")
+            if error:
+                raise error
 
     class Controller:
         capacity = 5
@@ -535,6 +801,7 @@ def hw(monkeypatch):
             hw.log.append("controller")
 
         def view(self, capacity):
+            hw.views.append(capacity)
             return [f"x{hw.rotations}"], 0
 
         def rotate(self, steps):
@@ -581,53 +848,88 @@ def hw(monkeypatch):
 
     class Encoder:
         def __init__(self, *args, **kwargs):
-            hw.log.append("encoder.new")
-            error = hw.fail.get("encoder.new")
-            if error:
-                raise error
+            hw.device_kwargs["encoder"] = kwargs
+            self._new, self._close = device_hooks("encoder")
+            self._new()
 
         def on_delta(self, callback):
             hw.callbacks["delta"] = callback
 
         def close(self):
-            hw.log.append("encoder.close")
-            if hw.close_probe:
-                hw.close_probe()
-            error = hw.fail.get("encoder.close")
-            if error:
-                raise error
+            self._close()
 
     class Button:
         def __init__(self, *args, **kwargs):
-            hw.log.append("button.new")
-            error = hw.fail.get("button.new")
-            if error:
-                raise error
+            self.pin = kwargs["pin"]
+            name = f"button{self.pin}"
+            hw.device_kwargs[name] = kwargs
+            self._new, self._close = device_hooks(name)
+            self._new()
 
         def on_trigger(self, callback):
+            hw.callbacks[f"trigger{self.pin}"] = callback
             hw.callbacks["trigger"] = callback
 
-        def close(self):
-            hw.log.append("button.close")
-            error = hw.fail.get("button.close")
-            if error:
-                raise error
+        def on_state(self, callback):
+            hw.callbacks[f"state{self.pin}"] = callback
+            hw.callbacks["state"] = callback
 
-    hw.close_probe = None
+        def close(self):
+            self._close()
+
     modules = {
         "control.camera_state": ("CameraState", Camera),
+        "control.recorder": ("Recorder", Recorder),
         "control.redis_client": ("RedisClient", Client),
         "core.hal.drivers.oled_display": ("OledDisplay", Display),
         "core.hal.drivers.push_button": ("PushButton", Button),
         "core.hal.drivers.rotary_encoder": ("RotaryEncoder", Encoder),
         "core.parameters": ("ParameterRegistry", Registry),
         "ui.menu_controller": ("MenuController", Controller),
+        "ui.record_trigger": ("RecordTrigger", RecordTrigger),
     }
     for name, (attr, cls) in modules.items():
         module = types.ModuleType(name)
         setattr(module, attr, cls)
         monkeypatch.setitem(sys.modules, name, module)
     return hw
+
+
+MENU_BUTTON = "button22"
+REC_BUTTON = "button5"
+INPUT_CLOSES = ["encoder.close", f"{MENU_BUTTON}.close", f"{REC_BUTTON}.close"]
+
+
+def controls_data(rec = True, hold = 500, shared = False, spare = False, rotate = True):
+    oled = {"port": 1, "address": 0x3c}
+    if rotate:
+        oled["rotate"] = 1
+    devices = [
+        {"id": "enc", "driver": "rotary_encoder",
+         "config": {"pin_a": 17, "pin_b": 27, "rest": [0, 1]}},
+        {"id": "menu_button", "driver": "push_button", "config": {"pin": 22}},
+        {"id": "oled", "driver": "oled_display", "config": oled},
+    ]
+    bindings = [
+        {"from": "enc", "to": "menu.rotate"},
+        {"from": "menu_button", "to": "menu.press"},
+        {"from": "oled", "to": "menu.display"},
+    ]
+    if rec:
+        binding = {"to": "recording.trigger"}
+        if hold is not None:
+            binding["hold_ms"] = hold
+        if shared:
+            binding["from"] = "menu_button"
+        else:
+            devices.append(
+                {"id": "rec_button", "driver": "push_button", "config": {"pin": 5}}
+            )
+            binding["from"] = "rec_button"
+        bindings.append(binding)
+    if spare:
+        devices.append({"id": "spare", "driver": "push_button", "config": {"pin": 6}})
+    return {"devices": devices, "bindings": bindings}
 
 
 def stopped():
@@ -647,8 +949,30 @@ def stop_on_show(hw, count = 1):
     return stop
 
 
+class CountingStop:
+    def __init__(self, waits):
+        self.remaining = waits
+        self.timeouts = []
+
+    def wait(self, timeout = None):
+        self.timeouts.append(timeout)
+        if self.remaining > 0:
+            self.remaining -= 1
+            return False
+        return True
+
+
 def leaked_threads(before):
     return [t for t in threading.enumerate() if t not in before and t.is_alive()]
+
+
+def assert_built_devices_closed(hw, failed = None):
+    built = [e[:-4] for e in hw.log if e.endswith(".new") and e != failed]
+    assert built
+    for name in built:
+        assert f"{name}.close" in hw.log
+    if failed:
+        assert f"{failed[:-4]}.close" not in hw.log
 
 
 def test_main_renders_once_at_startup(app_module, hw):
@@ -657,38 +981,187 @@ def test_main_renders_once_at_startup(app_module, hw):
     assert hw.log.count("display.show") == 1
     assert hw.drawn == [["x0"]]
     assert hw.selected == [0]
-    assert hw.log.index("display.show") > hw.log.index("button.new")
+    shown = hw.log.index("display.show")
+    for name in ("encoder.new", f"{MENU_BUTTON}.new", f"{REC_BUTTON}.new", "trigger.new"):
+        assert shown > hw.log.index(name)
 
 
 def test_main_wires_callbacks(app_module, hw):
     app_module.main(stopped())
 
     assert callable(hw.callbacks["delta"])
-    assert callable(hw.callbacks["trigger"])
+    assert callable(hw.callbacks[f"trigger{22}"])
+    assert callable(hw.callbacks[f"state{5}"])
 
 
-def test_main_passes_rotate_from_config(app_module, hw):
+def test_main_menu_button_drives_press_not_trigger(app_module, hw):
     app_module.main(stopped())
 
-    assert hw.display_kwargs["rotate"] == 1
-    assert hw.display_kwargs["port"] == 1
-    assert hw.display_kwargs["address"] == 0x3c
+    assert "state22" not in hw.callbacks
+    assert "trigger5" not in hw.callbacks
 
 
-def test_main_rotate_defaults_to_zero(app_module, hw, monkeypatch):
-    real = app_module.load_controls
+def test_main_press_callback_presses_menu(app_module, hw):
+    stop = threading.Event()
 
-    def without_rotate(*args, **kwargs):
-        controls = real(*args, **kwargs)
-        controls["display"] = {
-            k: v for k, v in controls["display"].items() if k != "rotate"
-        }
-        return controls
+    def hook():
+        if not hw.callbacks.get("fired"):
+            hw.callbacks["fired"] = True
+            threading.Thread(target = hw.callbacks["trigger22"], daemon = True).start()
+        if "controller.press" in hw.log:
+            stop.set()
 
-    monkeypatch.setattr(app_module, "load_controls", without_rotate)
+    hw.show_hook = hook
+    app_module.main(stop)
+
+    assert "controller.press" in hw.log
+
+
+def test_main_passes_device_config_to_drivers(app_module, hw):
     app_module.main(stopped())
 
-    assert hw.display_kwargs["rotate"] == 0
+    assert hw.device_kwargs["encoder"] == {"pin_a": 17, "pin_b": 27, "rest": (0, 1)}
+    assert hw.device_kwargs[MENU_BUTTON] == {"pin": 22, "debounce_ms": 50}
+    assert hw.device_kwargs[REC_BUTTON] == {"pin": 5, "debounce_ms": 50}
+
+
+def test_main_passes_display_config(app_module, hw):
+    app_module.main(stopped())
+
+    assert hw.display_kwargs == {"port": 1, "address": 0x3c, "rotate": 1}
+
+
+def test_main_display_config_without_rotate(app_module, hw, tmp_path):
+    path = write_yaml(tmp_path, controls_data(rotate = False))
+    app_module.main(stopped(), path = path)
+
+    assert hw.display_kwargs == {"port": 1, "address": 0x3c}
+
+
+def test_main_reads_controls_from_path(app_module, hw, tmp_path):
+    data = controls_data()
+    data["devices"][0]["config"]["pin_a"] = 99
+    app_module.main(stopped(), path = write_yaml(tmp_path, data))
+
+    assert hw.device_kwargs["encoder"]["pin_a"] == 99
+
+
+def test_main_rejects_invalid_controls_before_building(app_module, hw, tmp_path):
+    data = controls_data()
+    data["bindings"] = [b for b in data["bindings"] if b["to"] != "menu.press"]
+
+    with pytest.raises(ValueError, match = "menu.press"):
+        app_module.main(stopped(), path = write_yaml(tmp_path, data))
+
+    assert "display.new" not in hw.log
+    assert "encoder.new" not in hw.log
+
+
+def test_main_builds_recorder_and_hooks_stats(app_module, hw):
+    app_module.main(stopped())
+
+    assert hw.log.index("client") < hw.log.index("camera") < hw.log.index("recorder")
+    assert hw.recorder.camera is not None
+    assert hw.client.on_stats == hw.recorder.handle_stats
+
+
+def test_main_registers_app_with_recorder(app_module, hw):
+    app_module.main(stopped())
+
+    assert len(hw.recorder.listeners) == 1
+    assert callable(hw.recorder.listeners[0])
+
+
+def test_main_recorder_change_redraws(app_module, hw):
+    stop = threading.Event()
+    seen = []
+
+    def hook():
+        seen.append(1)
+        if len(seen) == 1:
+            hw.rec_state = "video"
+            hw.rec_elapsed = 3
+            threading.Thread(target = hw.recorder.listeners[0], daemon = True).start()
+        if hw.drawn[-1][0] == "REC 00:03":
+            stop.set()
+
+    hw.show_hook = hook
+    app_module.main(stop)
+
+    assert hw.drawn[-1] == ["REC 00:03", "x0"]
+    assert hw.selected[-1] == (0, 1)
+
+
+def test_main_status_row_when_already_recording(app_module, hw):
+    hw.rec_state = "video"
+    hw.rec_elapsed = 75.9
+    app_module.main(stop_on_show(hw))
+
+    assert hw.drawn == [["REC 01:15", "x0"]]
+    assert hw.selected == [(0, 1)]
+    assert hw.views == [4]
+
+
+def test_main_creates_trigger_with_recorder_and_hold(app_module, hw):
+    app_module.main(stopped())
+
+    assert hw.trigger.recorder is hw.recorder
+    assert hw.trigger.hold_ms == 500
+
+
+def test_main_hold_ms_from_binding(app_module, hw, tmp_path):
+    app_module.main(stopped(), path = write_yaml(tmp_path, controls_data(hold = 250)))
+
+    assert hw.trigger.hold_ms == 250
+
+
+def test_main_hold_ms_defaults_to_500(app_module, hw, tmp_path):
+    app_module.main(stopped(), path = write_yaml(tmp_path, controls_data(hold = None)))
+
+    assert hw.trigger.hold_ms == 500
+
+
+def test_main_state_callback_reaches_trigger(app_module, hw):
+    app_module.main(stopped())
+
+    hw.callbacks["state5"](True)
+
+    assert "trigger.on_state.True" in hw.log
+
+
+def test_main_without_trigger_binding(app_module, hw, tmp_path):
+    app_module.main(stop_on_show(hw), path = write_yaml(tmp_path, controls_data(rec = False)))
+
+    assert "trigger.new" not in hw.log
+    assert "trigger.close" not in hw.log
+    assert f"{REC_BUTTON}.new" not in hw.log
+    assert "state" not in hw.callbacks
+    assert hw.log.count("display.show") == 1
+    assert hw.log[-2:] == ["display.clear", "display.close"]
+
+
+def test_main_without_trigger_still_has_recorder_status(app_module, hw, tmp_path):
+    hw.rec_state = "photo"
+    path = write_yaml(tmp_path, controls_data(rec = False))
+    app_module.main(stop_on_show(hw), path = path)
+
+    assert hw.drawn == [["PHOTO", "x0"]]
+
+
+def test_main_does_not_build_unbound_devices(app_module, hw, tmp_path):
+    app_module.main(stopped(), path = write_yaml(tmp_path, controls_data(spare = True)))
+
+    assert "button6.new" not in hw.log
+
+
+def test_main_builds_shared_device_once(app_module, hw, tmp_path):
+    path = write_yaml(tmp_path, controls_data(shared = True))
+    app_module.main(stopped(), path = path)
+
+    assert hw.log.count(f"{MENU_BUTTON}.new") == 1
+    assert hw.log.count(f"{MENU_BUTTON}.close") == 1
+    assert callable(hw.callbacks["trigger22"])
+    assert callable(hw.callbacks["state22"])
 
 
 def test_main_wraps_display_in_async_display(app_module, hw, monkeypatch):
@@ -697,16 +1170,48 @@ def test_main_wraps_display_in_async_display(app_module, hw, monkeypatch):
     captured = []
     real = app_module.MenuApp
 
-    def spy(controller, display):
-        captured.append(display)
-        return real(controller, display)
+    def spy(controller, display, recorder = None):
+        captured.append((display, recorder))
+        return real(controller, display, recorder)
 
     monkeypatch.setattr(app_module, "MenuApp", spy)
     app_module.main(stopped())
 
     assert len(captured) == 1
-    assert isinstance(captured[0], AsyncDisplay)
-    assert captured[0].capacity == 5
+    display, recorder = captured[0]
+    assert isinstance(display, AsyncDisplay)
+    assert display.capacity == 5
+    assert recorder is hw.recorder
+
+
+def test_main_ticks_every_quarter_second(app_module, hw, monkeypatch):
+    ticks = []
+    real = app_module.MenuApp
+
+    class SpyApp(real):
+        def tick(self):
+            ticks.append(1)
+            super().tick()
+
+    monkeypatch.setattr(app_module, "MenuApp", SpyApp)
+    stop = CountingStop(3)
+    app_module.main(stop)
+
+    assert len(ticks) == 3
+    assert stop.timeouts == [0.25] * 4
+
+
+def test_main_ticks_redraw_while_recording(app_module, hw):
+    hw.rec_state = "video"
+    app_module.main(CountingStop(3))
+
+    assert hw.views == [4, 4, 4, 4]
+
+
+def test_main_ticks_do_not_render_while_idle(app_module, hw):
+    app_module.main(CountingStop(3))
+
+    assert hw.views == [5]
 
 
 def test_main_cleanup_order(app_module, hw, monkeypatch):
@@ -721,13 +1226,10 @@ def test_main_cleanup_order(app_module, hw, monkeypatch):
     app_module.main(stop_on_show(hw))
 
     start = hw.log.index("display.show")
-    assert hw.log[start + 1:] == [
-        "app.close",
-        "encoder.close",
-        "button.close",
-        "display.clear",
-        "display.close",
-    ]
+    tail = hw.log[start + 1:]
+    assert tail[:2] == ["app.close", "trigger.close"]
+    assert sorted(tail[2:5]) == sorted(INPUT_CLOSES)
+    assert tail[5:] == ["display.clear", "display.close"]
 
 
 def test_main_clears_through_async_display(app_module, hw, monkeypatch):
@@ -780,7 +1282,7 @@ def test_main_leaves_no_worker_thread(app_module, hw):
 def test_main_closes_app_before_devices(app_module, hw):
     def probe():
         hw.callbacks["delta"](1)
-        hw.callbacks["trigger"]()
+        hw.callbacks["trigger22"]()
 
     hw.close_probe = probe
     app_module.main(stop_on_show(hw))
@@ -788,6 +1290,14 @@ def test_main_closes_app_before_devices(app_module, hw):
     assert hw.log.count("display.show") == 1
     assert "controller.rotate" not in hw.log
     assert "controller.press" not in hw.log
+
+
+def test_main_closes_trigger_before_buttons(app_module, hw):
+    app_module.main(stop_on_show(hw))
+
+    trigger = hw.log.index("trigger.close")
+    for name in INPUT_CLOSES:
+        assert trigger < hw.log.index(name)
 
 
 def test_main_callbacks_work_before_close(app_module, hw):
@@ -812,7 +1322,15 @@ def test_main_callbacks_work_before_close(app_module, hw):
 
 
 @pytest.mark.parametrize(
-    "failing", ["encoder.close", "button.close", "display.clear", "display.close"]
+    "failing",
+    [
+        "encoder.close",
+        "button22.close",
+        "button5.close",
+        "trigger.close",
+        "display.clear",
+        "display.close",
+    ],
 )
 def test_main_cleanup_continues_after_close_error(app_module, hw, failing, caplog):
     hw.fail[failing] = RuntimeError("close failed")
@@ -820,26 +1338,27 @@ def test_main_cleanup_continues_after_close_error(app_module, hw, failing, caplo
     with caplog.at_level(logging.ERROR):
         app_module.main(stopped())
 
-    for name in ("encoder.close", "button.close", "display.clear", "display.close"):
+    for name in INPUT_CLOSES + ["trigger.close", "display.clear", "display.close"]:
         assert name in hw.log
     assert any(r.levelno >= logging.ERROR for r in caplog.records)
 
 
-def test_main_construction_failure_closes_opened_devices(app_module, hw):
-    hw.fail["button.new"] = RuntimeError("busy")
+@pytest.mark.parametrize(
+    "failing", ["encoder.new", "button22.new", "button5.new", "display.new"]
+)
+def test_main_construction_failure_closes_opened_devices(app_module, hw, failing):
+    hw.fail[failing] = RuntimeError("busy")
 
     with pytest.raises(RuntimeError, match = "busy"):
         app_module.main(stopped())
 
-    assert "encoder.close" in hw.log
-    assert "display.close" in hw.log
-    assert hw.log.index("encoder.close") < hw.log.index("display.close")
-    assert "button.close" not in hw.log
+    assert_built_devices_closed(hw, failed = failing)
     assert "display.show" not in hw.log
 
 
-def test_main_construction_failure_leaves_no_worker_thread(app_module, hw):
-    hw.fail["button.new"] = RuntimeError("busy")
+@pytest.mark.parametrize("failing", ["encoder.new", "button22.new", "button5.new"])
+def test_main_construction_failure_leaves_no_worker_thread(app_module, hw, failing):
+    hw.fail[failing] = RuntimeError("busy")
     before = set(threading.enumerate())
 
     with pytest.raises(RuntimeError, match = "busy"):
@@ -848,28 +1367,17 @@ def test_main_construction_failure_leaves_no_worker_thread(app_module, hw):
     assert leaked_threads(before) == []
 
 
-def test_main_encoder_failure_closes_display_only(app_module, hw):
-    hw.fail["encoder.new"] = RuntimeError("busy")
-
-    with pytest.raises(RuntimeError, match = "busy"):
-        app_module.main(stopped())
-
-    assert "display.close" in hw.log
-    assert "encoder.close" not in hw.log
-    assert "button.close" not in hw.log
-
-
 def test_main_display_failure_propagates(app_module, hw):
     hw.fail["display.new"] = OSError("no i2c")
 
     with pytest.raises(OSError, match = "no i2c"):
         app_module.main(stopped())
 
-    assert "encoder.new" not in hw.log
+    assert "display.show" not in hw.log
 
 
 def test_main_cleanup_error_does_not_mask_construction_error(app_module, hw):
-    hw.fail["button.new"] = RuntimeError("busy")
+    hw.fail["button5.new"] = RuntimeError("busy")
     hw.fail["encoder.close"] = OSError("close failed")
 
     with pytest.raises(RuntimeError, match = "busy"):
@@ -957,7 +1465,7 @@ def run_main_until_signalled(app_module, signals):
 
 def test_main_installs_no_handlers_when_construction_fails(app_module, hw, monkeypatch):
     signals = FakeSignals(hw, monkeypatch)
-    hw.fail["button.new"] = RuntimeError("busy")
+    hw.fail["button5.new"] = RuntimeError("busy")
 
     with pytest.raises(RuntimeError, match = "busy"):
         app_module.main()
@@ -980,9 +1488,8 @@ def test_main_installs_handlers_after_devices_are_built(app_module, hw, monkeypa
     run_main_until_signalled(app_module, signals)
 
     first = hw.log.index("signal")
-    assert first > hw.log.index("display.new")
-    assert first > hw.log.index("encoder.new")
-    assert first > hw.log.index("button.new")
+    for name in ("display.new", "encoder.new", f"{MENU_BUTTON}.new", f"{REC_BUTTON}.new"):
+        assert first > hw.log.index(name)
     installed = {number for number, handler in signals.calls if callable(handler)}
     assert installed == {signal.SIGINT, signal.SIGTERM}
 
