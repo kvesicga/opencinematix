@@ -66,6 +66,9 @@ class RedisClient:
         except ValueError:
             logger.warning("dropping invalid stats message: %r", data)
             return
+        if not isinstance(stats, dict):
+            logger.warning("dropping non-object stats message: %r", data)
+            return
         if self.on_stats:
             self.on_stats(stats)
 

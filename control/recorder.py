@@ -110,15 +110,22 @@ class Recorder:
                 return
 
             logger.warning("no new frame within %s s, ending photo", self.photo_timeout)
-            self._set(False)
-            self._end_photo()
+            if self._set(False):
+                self._end_photo()
+            else:
+                self._cancel_timer()
+                self._state = VIDEO
+                self._started_at = self.clock()
 
         self._notify()
 
-    def _end_photo(self):
+    def _cancel_timer(self):
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
+
+    def _end_photo(self):
+        self._cancel_timer()
         self._state = IDLE
 
     def _set(self, value):

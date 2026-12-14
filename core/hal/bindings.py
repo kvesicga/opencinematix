@@ -51,6 +51,8 @@ def _load_bindings(items, devices, targets):
         for key in ("from", "to"):
             if key not in item:
                 raise ValueError(f"binding has no {key}: {item}")
+            if not isinstance(item[key], str):
+                raise ValueError(f"binding {key} must be a string: {item}")
         source, target = item["from"], item["to"]
         if source not in devices:
             raise ValueError(f"binding to {target} is from unknown device: {source}")

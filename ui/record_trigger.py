@@ -1,12 +1,16 @@
 import logging
 import threading
 
+from control.recorder import IDLE, VIDEO
+
 logger = logging.getLogger(__name__)
 
 
 class RecordTrigger:
     def __init__(self, recorder, hold_ms = 500, timer = threading.Timer):
         self._recorder = recorder
+        if isinstance(hold_ms, bool) or not isinstance(hold_ms, int) or hold_ms <= 0:
+            raise ValueError(f"hold_ms must be a positive int: {hold_ms!r}")
         self._hold_s = hold_ms / 1000
         self._timer_factory = timer
         self._lock = threading.Lock()
@@ -22,12 +26,14 @@ class RecordTrigger:
             if self._closed:
                 return
             if pressed:
-                if self._pressed:
-                    return
+                if self._timer is not None:
+                    self._timer.cancel()
+                    self._timer = None
+                self._pending = False
                 self._pressed = True
                 self._token += 1
                 state = self._recorder.state
-                if state == "idle":
+                if state == IDLE:
                     token = self._token
                     timer = self._timer_factory(
                         self._hold_s, lambda: self._on_timeout(token)
@@ -35,7 +41,7 @@ class RecordTrigger:
                     self._timer = timer
                     self._pending = True
                     timer.start()
-                elif state == "video":
+                elif state == VIDEO:
                     action = self._recorder.stop_video
             else:
                 if not self._pressed:

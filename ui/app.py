@@ -2,6 +2,8 @@ import logging
 import signal
 import threading
 
+from control.recorder import IDLE, VIDEO
+
 logger = logging.getLogger(__name__)
 
 TARGETS = {
@@ -30,13 +32,13 @@ class MenuApp:
             self.render()
 
     def render(self):
-        state = "idle" if self.recorder is None else self.recorder.state
-        if state == "idle":
+        state = IDLE if self.recorder is None else self.recorder.state
+        if state == IDLE:
             lines, selected = self.controller.view(self.display.capacity)
             self.display.show(lines, selected)
             return
 
-        if state == "video":
+        if state == VIDEO:
             seconds = int(self.recorder.elapsed() or 0)
             status = f"REC {seconds // 60:02d}:{seconds % 60:02d}"
         else:
@@ -58,7 +60,7 @@ class MenuApp:
             self._render_logged()
 
     def tick(self):
-        if self.recorder is None or self.recorder.state == "idle":
+        if self.recorder is None or self.recorder.state == IDLE:
             return
         self.refresh()
 
