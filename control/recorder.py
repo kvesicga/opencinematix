@@ -8,20 +8,21 @@ IDLE = "idle"
 PHOTO = "photo"
 VIDEO = "video"
 
+FRAMES_PER_PHOTO = 1.5
+
 
 class Recorder:
-    def __init__(self, camera, clock = time.monotonic, timer = threading.Timer, photo_timeout = 2.0):
+    def __init__(self, camera, clock = time.monotonic, timer = threading.Timer, stats_timeout = 1.0):
         self.camera = camera
         self.clock = clock
         self.timer_factory = timer
-        self.photo_timeout = photo_timeout
+        self.stats_timeout = stats_timeout
 
         self._lock = threading.Lock()
         self._listeners = []
         self._state = IDLE
         self._started_at = None
-        self._last_frame = None
-        self._baseline = None
+        self._waiting = False
         self._timer = None
         self._photo_id = 0
 
@@ -68,65 +69,71 @@ class Recorder:
             if self._state != IDLE:
                 return
 
-            self._baseline = self._last_frame
-
-            if not self._set(True):
-                return
-
             self._state = PHOTO
             self._photo_id += 1
+            self._waiting = True
             photo_id = self._photo_id
-            self._timer = self.timer_factory(self.photo_timeout, lambda: self._photo_timeout(photo_id))
-            self._timer.daemon = True
-            self._timer.start()
+            self._arm(self.stats_timeout, lambda: self._no_stats(photo_id))
 
         self._notify()
 
     def handle_stats(self, data):
-        frame = data.get("frameCount")
+        framerate = data.get("framerate")
 
-        if isinstance(frame, bool) or not isinstance(frame, int):
+        if isinstance(framerate, bool) or not isinstance(framerate, (int, float)) or not framerate > 0:
             return
 
         with self._lock:
-            self._last_frame = frame
-
-            if self._state != PHOTO:
+            if self._state != PHOTO or not self._waiting:
                 return
 
-            if frame < 1 or frame == self._baseline:
-                return
+            self._waiting = False
+            self._cancel_timer()
 
-            if not self._set(False):
+            if not self._set(True):
+                self._state = IDLE
+            else:
+                photo_id = self._photo_id
+                self._arm(FRAMES_PER_PHOTO / framerate, lambda: self._stop_photo(photo_id))
                 return
-
-            self._end_photo()
 
         self._notify()
 
-    def _photo_timeout(self, photo_id):
+    def _no_stats(self, photo_id):
         with self._lock:
-            if self._state != PHOTO or photo_id != self._photo_id:
+            if self._state != PHOTO or photo_id != self._photo_id or not self._waiting:
                 return
 
-            logger.warning("no new frame within %s s, ending photo", self.photo_timeout)
+            logger.warning("no stats within %s s, ending photo", self.stats_timeout)
+            self._waiting = False
+            self._timer = None
+            self._state = IDLE
+
+        self._notify()
+
+    def _stop_photo(self, photo_id):
+        with self._lock:
+            if self._state != PHOTO or photo_id != self._photo_id or self._waiting:
+                return
+
+            self._timer = None
             if self._set(False):
-                self._end_photo()
+                self._state = IDLE
             else:
-                self._cancel_timer()
                 self._state = VIDEO
                 self._started_at = self.clock()
 
         self._notify()
 
+    def _arm(self, delay, callback):
+        self._timer = self.timer_factory(delay, callback)
+        self._timer.daemon = True
+        self._timer.start()
+
     def _cancel_timer(self):
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
-
-    def _end_photo(self):
-        self._cancel_timer()
-        self._state = IDLE
 
     def _set(self, value):
         try:
