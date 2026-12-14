@@ -1,5 +1,5 @@
 # Physical controls. BCM pin numbers.
 menu:
   encoder: {pin_a: 17, pin_b: 27, rest: [0, 1]}
-  press: {pin: 5}
+  press: {pin: 22}
   display: {port: 1, address: 0x3c}

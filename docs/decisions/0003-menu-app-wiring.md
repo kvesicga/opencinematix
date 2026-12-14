@@ -12,7 +12,7 @@ lists have up to eight. Lines beyond the capacity are dropped, so the
 selection can leave the screen.
 
 The PSH button of the combo board does not switch. Until the custom PCB
-exists, another button has to act as menu press.
+exists, a separate button on the same pin acts as menu press.
 
 Encoder callbacks arrive on the lgpio thread. Button callbacks arrive on a
 gpiozero thread. Both change the controller.
@@ -32,8 +32,9 @@ Keeps pins out of code without deciding D-02.
 ## Decision
 
 `config/controls.yaml` with a `menu` section: encoder pins and rest state,
-the press button pin, display port and address. Press uses GPIO 5 for
-now.
+the press button pin, display port and address. Press uses GPIO 22 with a
+separate button in place of the PSH. GPIO 5 stays free for the record
+trigger.
 
 `Menu.lines(capacity)` returns a window that keeps the selection visible.
 The window only moves when the selection would leave it. `MenuController`
