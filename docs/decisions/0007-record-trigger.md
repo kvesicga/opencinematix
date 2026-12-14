@@ -63,9 +63,9 @@ through `TwoState.on_state` and calls the recorder. It knows no GPIO.
   gesture. A lost release edge cannot block the trigger.
 
 `hold_ms` comes from the binding (ADR 0006), default 500. It must be a
-positive integer, otherwise `RecordTrigger` raises `ValueError` at startup. The timer is
-injected, so tests need no sleeps. Bounce is handled in the driver by the
-bounce time on both edges.
+positive integer, otherwise `RecordTrigger` raises `ValueError` at
+startup. The timer is injected, so tests need no sleeps. Bounce is handled
+in the driver by the bounce time on both edges.
 
 ### Recorder
 
