@@ -139,3 +139,57 @@ def test_press_in_edit_returns_to_correct_browse_position(controller):
     controller.press()
 
     assert controller.lines()[1] == "> SHUTTER"
+
+
+def test_lines_without_capacity_return_all_entries(controller):
+    assert len(controller.lines()) == 6
+
+
+def test_browse_capacity_limits_line_count(controller):
+    assert len(controller.lines(5)) == 5
+
+
+def test_browse_last_parameter_is_last_line_with_capacity(controller):
+    controller.rotate(5)
+
+    lines = controller.lines(5)
+
+    assert len(lines) == 5
+    assert lines[-1] == "> REC"
+
+
+def test_browse_wrap_backward_shows_last_parameter_with_capacity(controller):
+    controller.rotate(-1)
+
+    assert controller.lines(5)[-1] == "> REC"
+
+
+def test_edit_capacity_shows_selection_near_end_of_list(registry):
+    camera = FakeCamera(values = {"fps": 60})
+    controller = MenuController(registry, camera)
+
+    controller.rotate(2)
+    controller.press()
+    lines = controller.lines(5)
+
+    assert len(lines) == 5
+    assert lines[-1] == "> 60"
+
+
+def test_edit_capacity_keeps_selection_visible_after_rotate(registry):
+    camera = FakeCamera(values = {"fps": 60})
+    controller = MenuController(registry, camera)
+
+    controller.rotate(2)
+    controller.press()
+    controller.lines(5)
+    controller.rotate(-4)
+
+    assert "> 29.97" in controller.lines(5)
+
+
+def test_edit_capacity_without_current_value_starts_at_top(controller):
+    controller.rotate(2)
+    controller.press()
+
+    assert controller.lines(5)[0] == "> 23.976"
