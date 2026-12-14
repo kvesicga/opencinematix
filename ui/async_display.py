@@ -22,11 +22,11 @@ class AsyncDisplay:
     def capacity(self):
         return self.surface.capacity
 
-    def show(self, lines):
+    def show(self, lines, selected = None):
         with self._cond:
             if self._closed:
                 return
-            self._pending = list(lines)
+            self._pending = (list(lines), selected)
             self._cond.notify()
 
     def clear(self):
@@ -51,19 +51,19 @@ class AsyncDisplay:
                 self._cond.wait_for(lambda: self._pending is not None or self._closed)
                 if self._closed:
                     return
-                lines = self._pending
+                frame = self._pending
                 generation = self._generation
                 self._pending = None
             with self._draw_lock:
                 with self._cond:
-                    if generation != self._generation or lines == self._shown:
+                    if generation != self._generation or frame == self._shown:
                         continue
                 try:
-                    self.surface.show(lines)
+                    self.surface.show(*frame)
                 except Exception:
                     logger.exception("display update failed")
                     with self._cond:
                         self._shown = None
                     continue
                 with self._cond:
-                    self._shown = lines
+                    self._shown = frame

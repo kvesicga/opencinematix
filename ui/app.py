@@ -40,7 +40,8 @@ class MenuApp:
             self.render()
 
     def render(self):
-        self.display.show(self.controller.lines(self.display.capacity))
+        lines, selected = self.controller.view(self.display.capacity)
+        self.display.show(lines, selected)
 
     def rotate(self, steps):
         self._apply(self.controller.rotate, steps)

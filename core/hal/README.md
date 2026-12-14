@@ -72,6 +72,9 @@ right device class.
 `show()` draws into an off-screen canvas and transfers it in one go when the
 block ends. Drawing line by line straight to the display would flicker.
 
+Text uses luma's `TINY_FONT` on rows 9 pixels high. The row at `selected`
+is drawn as a filled band with inverted text. `None` draws no band.
+
 `capacity` is derived from the device height, so it follows a rotation
 instead of being fixed. Lines beyond it are dropped; scrolling is menu logic,
 not a driver concern.
