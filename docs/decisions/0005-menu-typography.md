@@ -32,6 +32,14 @@ characters take 48 pixels. On the device it is crisp and readable.
 `luma.core.legacy.text`. Rows are 9 pixels high, text starts 1 pixel from
 the left and 2 pixels from the row top. Portrait shows 14 rows.
 
+All text is drawn in capitals. In `TINY_FONT` lower case letters sit
+lower than capitals and digits, which reads as noise. Values keep their
+case everywhere else.
+
+The list starts 2 pixels below the top edge. On this module the first
+pixel rows of the panel wrap to the opposite edge, so a band at the very
+top also shows at the bottom.
+
 The selection is drawn as an inverted row. The text carries no marker.
 `TextSurface.show(lines, selected = None)` takes the row index to invert.
 `Menu.view(capacity)` and `MenuController.view(capacity)` return the
