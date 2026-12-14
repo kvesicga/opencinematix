@@ -46,9 +46,11 @@ Decide per excursion.
 - Collect `(tick, state)` from leaving rest until rest is reached again.
 - Drop glitch pairs: a state that is undone within `GLITCH_NS` (2 ms).
 - Net of four transitions in one direction: one step that way.
-- Net zero, reaching the opposite state, exactly four states left: the
-  ambiguous case. Final gap below `SNAP_NS` (5 ms) is clockwise, otherwise
-  counter-clockwise.
+- The ambiguous case is exactly the shape seen in the captures: rest, its
+  clockwise neighbour, the opposite state, the clockwise neighbour again,
+  rest. For rest `01` that is `00, 10, 00, 01`. Final gap below `SNAP_NS`
+  (5 ms) is clockwise, otherwise counter-clockwise. The mirror shape never
+  occurred and gives no step.
 - Anything else, including wobbles: no step.
 - An excursion longer than 12 states is discarded and the buffer cleared.
 - Rest and both thresholds are constructor parameters. Defaults match this
@@ -63,6 +65,15 @@ Replaying the three confirmed captures gives exact counts. The 5 ms
 threshold is empirical and module specific. Its margin is small on the
 counter-clockwise side (7 ms worst case seen). A different encoder needs
 a new capture and possibly a different rest state and threshold.
+
+A half clockwise turn that backs off produces the same shape as an
+out-of-order counter-clockwise detent. If it returns slowly it counts as
+one counter-clockwise step. The detent spring makes this rare: past the
+midpoint the knob snaps forward.
+
+A middle state shorter than `GLITCH_NS` is removed as a glitch. An
+ambiguous detent with such a short middle state is lost. The captures
+contain none.
 
 A step is reported when the detent completes, not on the first edge. At
 the speeds measured this delay is below 100 ms.
