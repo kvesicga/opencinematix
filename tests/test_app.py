@@ -1,7 +1,10 @@
 import importlib
 import logging
+import signal
 import sys
 import threading
+import types
+from pathlib import Path
 
 import pytest
 import yaml
@@ -187,7 +190,7 @@ def test_controller_error_is_logged_not_raised(
     records = [r for r in caplog.records if r.name == "ui.app"]
     assert records
     assert records[0].levelno >= logging.ERROR
-    assert str(error) in caplog.text or records[0].exc_info is not None
+    assert records[0].exc_info[1] is error
 
 
 def test_display_redrawn_after_error(app_module, display):
@@ -287,3 +290,427 @@ def test_import_has_no_hardware_side_effects(monkeypatch):
 
     assert "lgpio" not in sys.modules
     assert "luma.oled.device" not in sys.modules
+
+
+class FlakyDisplay(FakeDisplay):
+    def __init__(self, error, failures = 1):
+        super().__init__()
+        self.error = error
+        self.failures = failures
+        self.attempts = 0
+
+    def show(self, lines):
+        self.attempts += 1
+        if self.failures > 0:
+            self.failures -= 1
+            raise self.error
+        super().show(lines)
+
+
+def error_records(caplog):
+    return [
+        r for r in caplog.records
+        if r.name == "ui.app" and r.levelno >= logging.ERROR
+    ]
+
+
+@pytest.mark.parametrize("action", ["rotate", "press"])
+def test_render_error_is_logged_not_raised(app_module, controller, caplog, action):
+    error = OSError("i2c")
+    app = app_module.MenuApp(controller, FlakyDisplay(error))
+
+    with caplog.at_level(logging.ERROR, logger = "ui.app"):
+        if action == "rotate":
+            app.rotate(1)
+        else:
+            app.press()
+
+    records = error_records(caplog)
+    assert records
+    assert records[0].exc_info[1] is error
+
+
+@pytest.mark.parametrize("action", ["rotate", "press"])
+def test_app_recovers_after_render_error(app_module, controller, action):
+    display = FlakyDisplay(OSError("i2c"))
+    app = app_module.MenuApp(controller, display)
+
+    getattr(app, action)(*([1] if action == "rotate" else []))
+    getattr(app, action)(*([1] if action == "rotate" else []))
+
+    assert len(controller.calls) == 4
+    assert display.attempts == 2
+    assert display.shown == [["a", "b"]]
+
+
+def test_render_error_does_not_block_lock(app_module, controller):
+    app = app_module.MenuApp(controller, FlakyDisplay(OSError("i2c")))
+
+    app.rotate(1)
+
+    assert app.lock.acquire(timeout = 1)
+    app.lock.release()
+
+
+def test_controller_and_render_errors_both_logged(app_module, caplog):
+    controller_error = RuntimeError("camera")
+    render_error = OSError("i2c")
+    controller = FakeController(error = controller_error)
+    app = app_module.MenuApp(controller, FlakyDisplay(render_error))
+
+    with caplog.at_level(logging.ERROR, logger = "ui.app"):
+        app.rotate(1)
+
+    errors = [r.exc_info[1] for r in error_records(caplog)]
+    assert controller_error in errors
+    assert render_error in errors
+
+
+def test_start_propagates_render_error(app_module, controller):
+    app = app_module.MenuApp(controller, FlakyDisplay(OSError("i2c")))
+
+    with pytest.raises(OSError, match = "i2c"):
+        app.start()
+
+
+def test_close_stops_rotate_and_press(app, controller, display):
+    app.close()
+
+    app.rotate(1)
+    app.press()
+
+    assert controller.calls == []
+    assert display.shown == []
+
+
+def test_close_is_idempotent(app):
+    app.close()
+    app.close()
+
+
+def test_close_after_activity_stops_further_rendering(app, controller, display):
+    app.rotate(1)
+    app.close()
+    app.rotate(1)
+
+    assert controller.calls == [("rotate", 1), ("lines", 5)]
+    assert len(display.shown) == 1
+
+
+def test_close_waits_for_callback_in_flight(app_module, display):
+    entered = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    class BlockingController(FakeController):
+        def rotate(self, steps):
+            calls.append("rotate start")
+            entered.set()
+            release.wait(timeout = 5)
+            calls.append("rotate end")
+
+    app = app_module.MenuApp(BlockingController(), display)
+    rotator = threading.Thread(target = app.rotate, args = (1,))
+    closer = threading.Thread(
+        target = lambda: (app.close(), calls.append("closed"))
+    )
+
+    rotator.start()
+    assert entered.wait(timeout = 5)
+    closer.start()
+    closer.join(timeout = 0.3)
+    assert closer.is_alive()
+    assert "closed" not in calls
+
+    release.set()
+    rotator.join(timeout = 5)
+    closer.join(timeout = 5)
+
+    assert not rotator.is_alive()
+    assert not closer.is_alive()
+    assert calls == ["rotate start", "rotate end", "closed"]
+    assert display.shown == [["a", "b"]]
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class Hardware:
+    def __init__(self):
+        self.log = []
+        self.fail = {}
+        self.callbacks = {}
+        self.show_hook = None
+
+
+def make_device(hw, name, methods):
+    def record(method):
+        def run(self, *args, **kwargs):
+            hw.log.append(f"{name}.{method}")
+            error = hw.fail.get(f"{name}.{method}")
+            if error:
+                raise error
+        return run
+
+    attrs = {m: record(m) for m in methods}
+    return type(name, (), attrs)
+
+
+@pytest.fixture
+def hw(monkeypatch):
+    hw = Hardware()
+    monkeypatch.chdir(ROOT)
+
+    class Registry:
+        def __init__(self, *args, **kwargs):
+            hw.log.append("registry")
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            hw.log.append("client")
+
+    class Camera:
+        def __init__(self, *args, **kwargs):
+            hw.log.append("camera")
+
+    class Controller:
+        capacity = 5
+
+        def __init__(self, *args, **kwargs):
+            hw.log.append("controller")
+
+        def lines(self, capacity):
+            return ["x"]
+
+        def rotate(self, steps):
+            hw.log.append("controller.rotate")
+
+        def press(self):
+            hw.log.append("controller.press")
+
+    class Display:
+        capacity = 5
+
+        def __init__(self, *args, **kwargs):
+            hw.log.append("display.new")
+            error = hw.fail.get("display.new")
+            if error:
+                raise error
+
+        def show(self, lines):
+            hw.log.append("display.show")
+            if hw.show_hook:
+                hw.show_hook()
+
+        def clear(self):
+            hw.log.append("display.clear")
+            error = hw.fail.get("display.clear")
+            if error:
+                raise error
+
+        def close(self):
+            hw.log.append("display.close")
+            error = hw.fail.get("display.close")
+            if error:
+                raise error
+
+    class Encoder:
+        def __init__(self, *args, **kwargs):
+            hw.log.append("encoder.new")
+            error = hw.fail.get("encoder.new")
+            if error:
+                raise error
+
+        def on_delta(self, callback):
+            hw.callbacks["delta"] = callback
+
+        def close(self):
+            hw.log.append("encoder.close")
+            if hw.close_probe:
+                hw.close_probe()
+            error = hw.fail.get("encoder.close")
+            if error:
+                raise error
+
+    class Button:
+        def __init__(self, *args, **kwargs):
+            hw.log.append("button.new")
+            error = hw.fail.get("button.new")
+            if error:
+                raise error
+
+        def on_trigger(self, callback):
+            hw.callbacks["trigger"] = callback
+
+        def close(self):
+            hw.log.append("button.close")
+            error = hw.fail.get("button.close")
+            if error:
+                raise error
+
+    hw.close_probe = None
+    modules = {
+        "control.camera_state": ("CameraState", Camera),
+        "control.redis_client": ("RedisClient", Client),
+        "core.hal.drivers.oled_display": ("OledDisplay", Display),
+        "core.hal.drivers.push_button": ("PushButton", Button),
+        "core.hal.drivers.rotary_encoder": ("RotaryEncoder", Encoder),
+        "core.parameters": ("ParameterRegistry", Registry),
+        "ui.menu_controller": ("MenuController", Controller),
+    }
+    for name, (attr, cls) in modules.items():
+        module = types.ModuleType(name)
+        setattr(module, attr, cls)
+        monkeypatch.setitem(sys.modules, name, module)
+    return hw
+
+
+def stopped():
+    event = threading.Event()
+    event.set()
+    return event
+
+
+def test_main_renders_once_at_startup(app_module, hw):
+    app_module.main(stopped())
+
+    assert hw.log.count("display.show") == 1
+    assert hw.log.index("display.show") > hw.log.index("button.new")
+
+
+def test_main_wires_callbacks(app_module, hw):
+    app_module.main(stopped())
+
+    assert callable(hw.callbacks["delta"])
+    assert callable(hw.callbacks["trigger"])
+
+
+def test_main_cleanup_order(app_module, hw):
+    app_module.main(stopped())
+
+    start = hw.log.index("display.show")
+    assert hw.log[start + 1:] == [
+        "encoder.close",
+        "button.close",
+        "display.clear",
+        "display.close",
+    ]
+
+
+def test_main_closes_app_before_devices(app_module, hw):
+    def probe():
+        hw.callbacks["delta"](1)
+        hw.callbacks["trigger"]()
+
+    hw.close_probe = probe
+    app_module.main(stopped())
+
+    assert hw.log.count("display.show") == 1
+    assert "controller.rotate" not in hw.log
+    assert "controller.press" not in hw.log
+
+
+def test_main_callbacks_work_before_close(app_module, hw):
+    stop = threading.Event()
+
+    def after_start():
+        hw.callbacks["delta"](1)
+        stop.set()
+
+    hw.show_hook = after_start
+    app_module.main(stop)
+
+    assert "controller.rotate" in hw.log
+    assert hw.log.count("display.show") == 2
+
+
+@pytest.mark.parametrize(
+    "failing", ["encoder.close", "button.close", "display.clear", "display.close"]
+)
+def test_main_cleanup_continues_after_close_error(app_module, hw, failing, caplog):
+    hw.fail[failing] = RuntimeError("close failed")
+
+    with caplog.at_level(logging.ERROR):
+        app_module.main(stopped())
+
+    for name in ("encoder.close", "button.close", "display.clear", "display.close"):
+        assert name in hw.log
+    assert any(r.levelno >= logging.ERROR for r in caplog.records)
+
+
+def test_main_construction_failure_closes_opened_devices(app_module, hw):
+    hw.fail["button.new"] = RuntimeError("busy")
+
+    with pytest.raises(RuntimeError, match = "busy"):
+        app_module.main(stopped())
+
+    assert "encoder.close" in hw.log
+    assert "display.close" in hw.log
+    assert hw.log.index("encoder.close") < hw.log.index("display.close")
+    assert "button.close" not in hw.log
+    assert "display.show" not in hw.log
+
+
+def test_main_encoder_failure_closes_display_only(app_module, hw):
+    hw.fail["encoder.new"] = RuntimeError("busy")
+
+    with pytest.raises(RuntimeError, match = "busy"):
+        app_module.main(stopped())
+
+    assert "display.close" in hw.log
+    assert "encoder.close" not in hw.log
+    assert "button.close" not in hw.log
+
+
+def test_main_display_failure_propagates(app_module, hw):
+    hw.fail["display.new"] = OSError("no i2c")
+
+    with pytest.raises(OSError, match = "no i2c"):
+        app_module.main(stopped())
+
+    assert "encoder.new" not in hw.log
+
+
+def test_main_cleanup_error_does_not_mask_construction_error(app_module, hw):
+    hw.fail["button.new"] = RuntimeError("busy")
+    hw.fail["encoder.close"] = OSError("close failed")
+
+    with pytest.raises(RuntimeError, match = "busy"):
+        app_module.main(stopped())
+
+    assert "display.close" in hw.log
+
+
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
+def test_main_default_stop_is_set_by_signal(app_module, hw, monkeypatch, signum):
+    handlers = {}
+    installed = threading.Event()
+    started = threading.Event()
+
+    def fake_signal(number, handler):
+        handlers[number] = handler
+        if signal.SIGINT in handlers and signal.SIGTERM in handlers:
+            installed.set()
+
+    monkeypatch.setattr(signal, "signal", fake_signal)
+    hw.show_hook = started.set
+    errors = []
+
+    def run():
+        try:
+            app_module.main()
+        except BaseException as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target = run, daemon = True)
+    thread.start()
+    assert started.wait(timeout = 5)
+    assert installed.wait(timeout = 5)
+    assert thread.is_alive()
+
+    handlers[signum](signum, None)
+    thread.join(timeout = 5)
+
+    assert not thread.is_alive()
+    assert errors == []
+    assert hw.log[-1] == "display.close"
