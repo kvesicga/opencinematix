@@ -16,6 +16,10 @@ correct.
 
 Run `python3 -m ui.app` from the repo root.
 
-Pins and display settings come from `config/controls.yaml`. The press
-button is on GPIO 22. The PSH switch of the combo board does not work, so a
-separate button sits on that pin. GPIO 5 is kept for the record trigger.
+Pins and display settings come from `config/controls.yaml`, including the
+display rotation. The display is drawn on its own thread, so input never
+waits for I2C.
+
+The press button is on GPIO 22. The PSH switch of the combo board does not
+work, so a separate button sits on that pin. GPIO 5 is kept for the record
+trigger.

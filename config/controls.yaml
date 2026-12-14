@@ -1,5 +1,6 @@
 # Physical controls. BCM pin numbers.
+# display rotate: 90 degree clockwise steps.
 menu:
   encoder: {pin_a: 17, pin_b: 27, rest: [0, 1]}
   press: {pin: 22}
-  display: {port: 1, address: 0x3c}
+  display: {port: 1, address: 0x3c, rotate: 1}

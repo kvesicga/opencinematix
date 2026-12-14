@@ -80,6 +80,7 @@ def main(stop = None):
     from core.hal.drivers.push_button import PushButton
     from core.hal.drivers.rotary_encoder import RotaryEncoder
     from core.parameters import ParameterRegistry
+    from ui.async_display import AsyncDisplay
     from ui.menu_controller import MenuController
 
     logging.basicConfig(level = logging.INFO)
@@ -102,12 +103,16 @@ def main(stop = None):
             guarded(close, name)
 
     with contextlib.ExitStack() as stack:
-        display = OledDisplay(
+        oled = OledDisplay(
             address = controls["display"]["address"],
             port = controls["display"]["port"],
+            rotate = controls["display"].get("rotate", 0),
         )
-        stack.callback(guarded, display.close, "display.close")
-        stack.callback(guarded, display.clear, "display.clear")
+        stack.callback(guarded, oled.close, "display.close")
+        stack.callback(guarded, oled.clear, "display.clear")
+
+        display = AsyncDisplay(oled)
+        stack.callback(guarded, display.close, "async_display.close")
         stack.callback(close_inputs)
 
         app = MenuApp(controller, display)
