@@ -75,15 +75,19 @@ def recorder(camera, clock):
     return Recorder(camera, clock = clock, timer = FakeTimer)
 
 
-def stats(frame):
-    return {"frameCount": frame}
+def stats(framerate = 60.0):
+    return {"framerate": framerate}
 
 
-def photo_in_progress(recorder, baseline = None):
-    if baseline is not None:
-        recorder.handle_stats(stats(baseline))
+def photo_in_progress(recorder):
     recorder.take_photo()
     return FakeTimer.created[-1]
+
+
+def photo_running(recorder, framerate = 60.0):
+    no_stats = photo_in_progress(recorder)
+    recorder.handle_stats(stats(framerate))
+    return no_stats, FakeTimer.created[-1]
 
 
 class TestConstants:
@@ -190,15 +194,29 @@ class TestVideo:
         assert recorder.state == "idle"
         assert camera.sets == []
 
-    def test_start_video_during_photo_is_ignored(self, recorder, camera):
+    def test_start_video_while_photo_waits_is_ignored(self, recorder, camera):
         photo_in_progress(recorder)
+        recorder.start_video()
+
+        assert recorder.state == "photo"
+        assert camera.sets == []
+
+    def test_stop_video_while_photo_waits_is_ignored(self, recorder, camera):
+        photo_in_progress(recorder)
+        recorder.stop_video()
+
+        assert recorder.state == "photo"
+        assert camera.sets == []
+
+    def test_start_video_during_running_photo_is_ignored(self, recorder, camera):
+        photo_running(recorder)
         recorder.start_video()
 
         assert recorder.state == "photo"
         assert camera.sets == [True]
 
-    def test_stop_video_during_photo_is_ignored(self, recorder, camera):
-        photo_in_progress(recorder)
+    def test_stop_video_during_running_photo_is_ignored(self, recorder, camera):
+        photo_running(recorder)
         recorder.stop_video()
 
         assert recorder.state == "photo"
@@ -226,36 +244,47 @@ class TestVideo:
 
 
 class TestPhotoStart:
-    def test_take_photo(self, recorder, camera):
+    def test_take_photo_waits_without_camera_set(self, recorder, camera):
         recorder.take_photo()
 
         assert recorder.state == "photo"
-        assert camera.sets == [True]
+        assert camera.sets == []
 
-    def test_timer_started_with_timeout(self, recorder):
+    def test_no_stats_timer_armed_with_default_timeout(self, recorder):
         timer = photo_in_progress(recorder)
 
         assert len(FakeTimer.created) == 1
-        assert timer.interval == 2.0
+        assert timer.interval == 1.0
         assert timer.started
 
-    def test_custom_timeout(self, camera, clock):
-        recorder = Recorder(camera, clock = clock, timer = FakeTimer, photo_timeout = 0.75)
+    def test_custom_stats_timeout(self, camera, clock):
+        recorder = Recorder(camera, clock = clock, timer = FakeTimer, stats_timeout = 0.75)
         recorder.take_photo()
 
         assert FakeTimer.created[0].interval == 0.75
+
+    def test_photo_timeout_argument_is_removed(self, camera, clock):
+        with pytest.raises(TypeError):
+            Recorder(camera, clock = clock, timer = FakeTimer, photo_timeout = 0.75)
 
     def test_elapsed_none_during_photo(self, recorder):
         recorder.take_photo()
 
         assert recorder.elapsed() is None
 
-    def test_take_photo_during_photo_is_ignored(self, recorder, camera):
+    def test_take_photo_while_waiting_is_ignored(self, recorder, camera):
         photo_in_progress(recorder)
         recorder.take_photo()
 
-        assert camera.sets == [True]
+        assert camera.sets == []
         assert len(FakeTimer.created) == 1
+
+    def test_take_photo_during_running_photo_is_ignored(self, recorder, camera):
+        photo_running(recorder)
+        recorder.take_photo()
+
+        assert camera.sets == [True]
+        assert len(FakeTimer.created) == 2
 
     def test_take_photo_during_video_is_ignored(self, recorder, camera):
         recorder.start_video()
@@ -265,272 +294,332 @@ class TestPhotoStart:
         assert camera.sets == [True]
         assert FakeTimer.created == []
 
-    def test_error_keeps_idle_and_starts_no_timer(self, recorder, camera, caplog):
-        camera.set_error = RuntimeError("boom")
+    def test_stats_before_take_photo_are_not_remembered(self, recorder, camera):
+        recorder.handle_stats(stats(60.0))
+        recorder.take_photo()
 
-        with caplog.at_level(logging.ERROR):
-            recorder.take_photo()
-
-        assert recorder.state == "idle"
-        assert FakeTimer.created == []
-        assert any(r.exc_info for r in caplog.records)
+        assert recorder.state == "photo"
+        assert camera.sets == []
 
 
-class TestPhotoEndByStats:
-    def test_no_baseline_frame_zero_keeps_photo(self, recorder, camera):
-        photo_in_progress(recorder)
-        recorder.handle_stats(stats(0))
+class TestPhotoStats:
+    def test_stats_start_recording_and_arm_stop_timer(self, recorder, camera):
+        no_stats, stop = photo_running(recorder, framerate = 60.0)
 
         assert recorder.state == "photo"
         assert camera.sets == [True]
+        assert no_stats.cancelled
+        assert len(FakeTimer.created) == 2
+        assert stop.interval == pytest.approx(0.025)
+        assert stop.started
+        assert not stop.cancelled
 
-    def test_no_baseline_frame_one_ends(self, recorder, camera):
-        timer = photo_in_progress(recorder)
-        recorder.handle_stats(stats(1))
+    def test_stop_interval_for_24_fps(self, recorder):
+        _, stop = photo_running(recorder, framerate = 24.0)
 
-        assert recorder.state == "idle"
-        assert camera.sets == [True, False]
-        assert timer.cancelled
+        assert stop.interval == pytest.approx(0.0625)
 
-    def test_baseline_five_stale_five_keeps_photo_then_one_ends(self, recorder, camera):
-        photo_in_progress(recorder, baseline = 5)
-        recorder.handle_stats(stats(5))
+    def test_integer_framerate_is_accepted(self, recorder, camera):
+        _, stop = photo_running(recorder, framerate = 30)
 
-        assert recorder.state == "photo"
+        assert camera.sets == [True]
+        assert stop.interval == pytest.approx(0.05)
 
-        recorder.handle_stats(stats(1))
-
-        assert recorder.state == "idle"
-        assert camera.sets == [True, False]
-
-    def test_baseline_one_stale_one_keeps_photo_then_two_ends(self, recorder, camera):
-        photo_in_progress(recorder, baseline = 1)
-        recorder.handle_stats(stats(1))
-
-        assert recorder.state == "photo"
-
-        recorder.handle_stats(stats(2))
-
-        assert recorder.state == "idle"
-        assert camera.sets == [True, False]
-
-    def test_baseline_five_new_six_ends(self, recorder):
-        photo_in_progress(recorder, baseline = 5)
-        recorder.handle_stats(stats(6))
-
-        assert recorder.state == "idle"
-
-    def test_baseline_zero_zero_keeps_photo(self, recorder):
-        photo_in_progress(recorder, baseline = 0)
-        recorder.handle_stats(stats(0))
+    @pytest.mark.parametrize("data", [
+        {},
+        {"frameCount": 3},
+        {"framerate": None},
+        {"framerate": "60"},
+        {"framerate": 0},
+        {"framerate": 0.0},
+        {"framerate": -24.0},
+        {"framerate": True},
+        {"framerate": False},
+    ])
+    def test_message_without_positive_framerate_is_skipped(self, recorder, camera, data):
+        no_stats = photo_in_progress(recorder)
+        recorder.handle_stats(data)
 
         assert recorder.state == "photo"
+        assert camera.sets == []
+        assert not no_stats.cancelled
+        assert len(FakeTimer.created) == 1
 
-    def test_baseline_is_latest_value_before_photo(self, recorder):
-        recorder.handle_stats(stats(3))
-        recorder.handle_stats(stats(7))
+    def test_skipped_message_then_valid_message_starts_recording(self, recorder, camera):
         photo_in_progress(recorder)
-        recorder.handle_stats(stats(7))
-
-        assert recorder.state == "photo"
-
-        recorder.handle_stats(stats(8))
-
-        assert recorder.state == "idle"
-
-    def test_stats_during_photo_do_not_change_baseline(self, recorder):
-        photo_in_progress(recorder, baseline = 5)
+        recorder.handle_stats({})
         recorder.handle_stats(stats(0))
-        recorder.handle_stats(stats(5))
+        recorder.handle_stats(stats(25.0))
+
+        assert camera.sets == [True]
+        assert FakeTimer.created[-1].interval == pytest.approx(0.06)
+
+    def test_further_stats_during_running_photo_do_nothing(self, recorder, camera):
+        photo_running(recorder, framerate = 60.0)
+        recorder.handle_stats(stats(24.0))
+        recorder.handle_stats(stats(60.0))
 
         assert recorder.state == "photo"
-
-    def test_second_photo_uses_new_baseline(self, recorder, camera):
-        photo_in_progress(recorder, baseline = 2)
-        recorder.handle_stats(stats(3))
-        recorder.take_photo()
-        recorder.handle_stats(stats(3))
-
-        assert recorder.state == "photo"
-
-        recorder.handle_stats(stats(4))
-
-        assert recorder.state == "idle"
-        assert camera.sets == [True, False, True, False]
+        assert camera.sets == [True]
+        assert len(FakeTimer.created) == 2
 
     def test_stats_when_idle_do_nothing(self, recorder, camera):
-        recorder.handle_stats(stats(4))
+        recorder.handle_stats(stats(60.0))
+
+        assert recorder.state == "idle"
+        assert camera.sets == []
+        assert FakeTimer.created == []
+
+    def test_stats_during_video_do_nothing(self, recorder, camera):
+        recorder.start_video()
+        recorder.handle_stats(stats(60.0))
+
+        assert recorder.state == "video"
+        assert camera.sets == [True]
+        assert FakeTimer.created == []
+
+    def test_set_error_on_stats_goes_idle_without_stop_timer(self, recorder, camera, caplog):
+        photo_in_progress(recorder)
+        camera.set_error = RuntimeError("boom")
+
+        with caplog.at_level(logging.ERROR):
+            recorder.handle_stats(stats(60.0))
+
+        assert recorder.state == "idle"
+        assert camera.sets == []
+        assert len(FakeTimer.created) == 1
+        assert any(r.exc_info for r in caplog.records)
+
+    def test_set_error_on_stats_notifies_listeners(self, recorder, camera):
+        calls = []
+        photo_in_progress(recorder)
+        recorder.add_listener(lambda: calls.append(recorder.state))
+        camera.set_error = RuntimeError("boom")
+
+        recorder.handle_stats(stats(60.0))
+
+        assert calls == ["idle"]
+
+    def test_no_stats_timer_after_set_error_does_nothing(self, recorder, camera):
+        no_stats = photo_in_progress(recorder)
+        camera.set_error = RuntimeError("boom")
+        recorder.handle_stats(stats(60.0))
+        camera.set_error = None
+        no_stats.callback()
 
         assert recorder.state == "idle"
         assert camera.sets == []
 
-    def test_stats_during_video_do_nothing(self, recorder, camera):
-        recorder.start_video()
-        recorder.handle_stats(stats(4))
-
-        assert recorder.state == "video"
-        assert camera.sets == [True]
-
-    @pytest.mark.parametrize("data", [
-        {},
-        {"fps": 24.0},
-        {"frameCount": None},
-        {"frameCount": "3"},
-        {"frameCount": 2.0},
-    ])
-    def test_missing_or_non_int_frame_count_is_ignored(self, recorder, camera, data):
-        photo_in_progress(recorder)
-        recorder.handle_stats(data)
-
-        assert recorder.state == "photo"
-        assert camera.sets == [True]
-
-    def test_non_int_frame_count_does_not_change_baseline(self, recorder):
-        recorder.handle_stats(stats(5))
-        recorder.handle_stats({"frameCount": "9"})
-        recorder.handle_stats({})
-        photo_in_progress(recorder)
-        recorder.handle_stats(stats(5))
-
-        assert recorder.state == "photo"
-
-    def test_stats_error_keeps_photo(self, recorder, camera, caplog):
+    def test_photo_possible_after_set_error(self, recorder, camera):
         photo_in_progress(recorder)
         camera.set_error = RuntimeError("boom")
-
-        with caplog.at_level(logging.ERROR):
-            recorder.handle_stats(stats(1))
-
-        assert recorder.state == "photo"
-        assert any(r.exc_info for r in caplog.records)
-
-    def test_stats_retry_after_error_ends_photo(self, recorder, camera):
-        photo_in_progress(recorder)
-        camera.set_error = RuntimeError("boom")
-        recorder.handle_stats(stats(1))
+        recorder.handle_stats(stats(60.0))
         camera.set_error = None
-        recorder.handle_stats(stats(2))
+        photo_running(recorder)
+
+        assert recorder.state == "photo"
+        assert camera.sets == [True]
+
+
+class TestPhotoStop:
+    def test_stop_timer_ends_photo(self, recorder, camera):
+        _, stop = photo_running(recorder)
+        stop.callback()
 
         assert recorder.state == "idle"
         assert camera.sets == [True, False]
+        assert recorder.elapsed() is None
+
+    def test_stop_set_error_goes_to_video_and_logs(self, recorder, camera, caplog):
+        _, stop = photo_running(recorder)
+        camera.set_error = RuntimeError("boom")
+
+        with caplog.at_level(logging.DEBUG):
+            stop.callback()
+
+        assert recorder.state == "video"
+        assert any(r.levelno >= logging.ERROR and r.exc_info for r in caplog.records)
+
+    def test_stop_set_error_notifies_listeners(self, recorder, camera):
+        calls = []
+        _, stop = photo_running(recorder)
+        recorder.add_listener(lambda: calls.append(recorder.state))
+        camera.set_error = RuntimeError("boom")
+
+        stop.callback()
+
+        assert calls == ["video"]
+
+    def test_stop_set_error_elapsed_counts_from_failure(self, recorder, camera, clock):
+        _, stop = photo_running(recorder)
+        clock.now += 2.0
+        camera.set_error = RuntimeError("boom")
+        stop.callback()
+        clock.now += 3.5
+
+        assert recorder.elapsed() == pytest.approx(3.5)
+
+    def test_stop_video_after_failed_stop_goes_idle(self, recorder, camera):
+        _, stop = photo_running(recorder)
+        camera.set_error = RuntimeError("boom")
+        stop.callback()
+        camera.set_error = None
+        recorder.stop_video()
+
+        assert recorder.state == "idle"
+        assert camera.sets == [True, False]
+        assert recorder.elapsed() is None
+
+    def test_failed_stop_stays_video_when_stop_video_fails_again(self, recorder, camera):
+        _, stop = photo_running(recorder)
+        camera.set_error = RuntimeError("boom")
+        stop.callback()
+        recorder.stop_video()
+
+        assert recorder.state == "video"
+
+    def test_stop_timer_fires_twice_stops_once(self, recorder, camera):
+        _, stop = photo_running(recorder)
+        stop.callback()
+        stop.callback()
+
+        assert camera.sets == [True, False]
+
+    def test_second_photo_works_after_first(self, recorder, camera):
+        _, first = photo_running(recorder)
+        first.callback()
+        _, second = photo_running(recorder, framerate = 24.0)
+
+        assert recorder.state == "photo"
+        assert second.interval == pytest.approx(0.0625)
+
+        second.callback()
+
+        assert recorder.state == "idle"
+        assert camera.sets == [True, False, True, False]
+
+    def test_real_timers_complete_photo(self, camera, clock):
+        recorder = Recorder(camera, clock = clock)
+        done = threading.Event()
+        recorder.add_listener(lambda: done.set() if recorder.state == "idle" else None)
+        recorder.take_photo()
+        recorder.handle_stats(stats(1000.0))
+
+        assert done.wait(JOIN_TIMEOUT)
+        assert camera.sets == [True, False]
 
 
-class TestPhotoTimeout:
-    def test_timeout_ends_photo_with_warning(self, recorder, camera, caplog):
+class TestPhotoNoStats:
+    def test_timeout_without_stats_ends_photo_with_warning(self, recorder, camera, caplog):
         timer = photo_in_progress(recorder)
 
         with caplog.at_level(logging.WARNING):
             timer.callback()
 
         assert recorder.state == "idle"
-        assert camera.sets == [True, False]
+        assert camera.sets == []
         assert any(r.levelno == logging.WARNING for r in caplog.records)
 
-    def test_timeout_set_error_goes_to_video_and_logs(self, recorder, camera, caplog):
+    def test_timeout_notifies_listeners(self, recorder):
+        calls = []
+        recorder.add_listener(lambda: calls.append(recorder.state))
         timer = photo_in_progress(recorder)
-        camera.set_error = RuntimeError("boom")
+        timer.callback()
 
-        with caplog.at_level(logging.DEBUG):
-            timer.callback()
+        assert calls == ["photo", "idle"]
 
-        assert recorder.state == "video"
-        assert any(r.levelno >= logging.ERROR and r.exc_info for r in caplog.records)
-
-    def test_timeout_set_error_notifies_listeners(self, recorder, camera):
+    def test_timeout_fires_twice_ends_once(self, recorder):
         calls = []
         timer = photo_in_progress(recorder)
         recorder.add_listener(lambda: calls.append(recorder.state))
-        camera.set_error = RuntimeError("boom")
-
+        timer.callback()
         timer.callback()
 
-        assert calls == ["video"]
+        assert calls == ["idle"]
 
-    def test_timeout_set_error_elapsed_counts_from_timeout(self, recorder, camera, clock):
-        timer = photo_in_progress(recorder)
-        clock.now += 2.0
-        camera.set_error = RuntimeError("boom")
-        timer.callback()
-        clock.now += 3.5
-
-        assert recorder.elapsed() == pytest.approx(3.5)
-
-    def test_stop_video_after_failed_timeout_goes_idle(self, recorder, camera):
-        timer = photo_in_progress(recorder)
-        camera.set_error = RuntimeError("boom")
-        timer.callback()
-        camera.set_error = None
-        recorder.stop_video()
-
-        assert recorder.state == "idle"
-        assert camera.sets == [True, False]
-        assert recorder.elapsed() is None
-
-    def test_failed_timeout_stays_video_when_stop_fails_again(self, recorder, camera):
-        timer = photo_in_progress(recorder)
-        camera.set_error = RuntimeError("boom")
-        timer.callback()
-        recorder.stop_video()
-
-        assert recorder.state == "video"
-
-    def test_timeout_success_stays_idle(self, recorder, camera):
-        timer = photo_in_progress(recorder)
-        timer.callback()
-
-        assert recorder.state == "idle"
-        assert recorder.elapsed() is None
-
-    def test_timer_after_stats_end_does_nothing(self, recorder, camera):
-        timer = photo_in_progress(recorder)
-        recorder.handle_stats(stats(1))
-        timer.callback()
-
-        assert camera.sets == [True, False]
-        assert recorder.state == "idle"
-
-    def test_stale_timer_does_not_end_new_photo(self, recorder, camera):
-        old = photo_in_progress(recorder)
-        recorder.handle_stats(stats(1))
-        recorder.take_photo()
-        old.callback()
+    def test_stale_no_stats_timer_after_stats_does_nothing(self, recorder, camera):
+        no_stats, _ = photo_running(recorder)
+        no_stats.callback()
 
         assert recorder.state == "photo"
-        assert camera.sets == [True, False, True]
+        assert camera.sets == [True]
 
-    def test_stale_timer_after_timeout_end_and_new_photo(self, recorder, camera):
-        old = photo_in_progress(recorder)
-        old.callback()
-        recorder.take_photo()
-        old.callback()
+    def test_stale_no_stats_timer_after_completed_photo_does_nothing(self, recorder, camera):
+        no_stats, stop = photo_running(recorder)
+        stop.callback()
+        no_stats.callback()
 
-        assert recorder.state == "photo"
-        assert camera.sets == [True, False, True]
-
-    def test_timer_after_video_started_does_nothing(self, recorder, camera):
-        old = photo_in_progress(recorder)
-        recorder.handle_stats(stats(1))
-        recorder.start_video()
-        old.callback()
-
-        assert recorder.state == "video"
-        assert camera.sets == [True, False, True]
-
-    def test_timer_fires_twice_stops_once(self, recorder, camera):
-        timer = photo_in_progress(recorder)
-        timer.callback()
-        timer.callback()
-
+        assert recorder.state == "idle"
         assert camera.sets == [True, False]
 
-    def test_real_timer_ends_photo(self, camera, clock):
-        recorder = Recorder(camera, clock = clock, photo_timeout = 0.05)
+    def test_real_timer_ends_photo_without_stats(self, camera, clock):
+        recorder = Recorder(camera, clock = clock, stats_timeout = 0.05)
         done = threading.Event()
         recorder.add_listener(lambda: done.set() if recorder.state == "idle" else None)
         recorder.take_photo()
 
         assert done.wait(JOIN_TIMEOUT)
+        assert camera.sets == []
+
+
+class TestStaleTimers:
+    def test_old_stop_timer_does_not_end_new_waiting_photo(self, recorder, camera):
+        _, old = photo_running(recorder)
+        old.callback()
+        recorder.take_photo()
+        old.callback()
+
+        assert recorder.state == "photo"
         assert camera.sets == [True, False]
+
+    def test_old_stop_timer_does_not_end_new_running_photo(self, recorder, camera):
+        _, old = photo_running(recorder)
+        old.callback()
+        _, new = photo_running(recorder)
+        old.callback()
+
+        assert recorder.state == "photo"
+        assert camera.sets == [True, False, True]
+
+    def test_old_no_stats_timer_does_not_end_new_photo(self, recorder, camera):
+        old = photo_in_progress(recorder)
+        old.callback()
+        new = photo_in_progress(recorder)
+        old.callback()
+
+        assert recorder.state == "photo"
+        assert not new.cancelled
+
+        recorder.handle_stats(stats(60.0))
+
+        assert camera.sets == [True]
+
+    def test_old_no_stats_timer_does_not_end_new_running_photo(self, recorder, camera):
+        old, stop = photo_running(recorder)
+        stop.callback()
+        photo_running(recorder)
+        old.callback()
+
+        assert recorder.state == "photo"
+        assert camera.sets == [True, False, True]
+
+    def test_stop_timer_after_video_started_does_nothing(self, recorder, camera):
+        _, stop = photo_running(recorder)
+        stop.callback()
+        recorder.start_video()
+        stop.callback()
+
+        assert recorder.state == "video"
+        assert camera.sets == [True, False, True]
+
+    def test_no_stats_timer_after_video_started_does_nothing(self, recorder, camera):
+        old = photo_in_progress(recorder)
+        old.callback()
+        recorder.start_video()
+        old.callback()
+
+        assert recorder.state == "video"
+        assert camera.sets == [True]
 
 
 class TestListeners:
@@ -541,7 +630,8 @@ class TestListeners:
         recorder.start_video()
         recorder.stop_video()
         recorder.take_photo()
-        recorder.handle_stats(stats(1))
+        recorder.handle_stats(stats(60.0))
+        FakeTimer.created[-1].callback()
 
         assert calls == ["video", "idle", "photo", "idle"]
 
@@ -553,20 +643,28 @@ class TestListeners:
 
         assert calls == [((), {})]
 
-    def test_called_on_timeout_end(self, recorder):
+    def test_called_on_stop_timer_end(self, recorder):
         calls = []
         recorder.add_listener(lambda: calls.append(recorder.state))
-        timer = photo_in_progress(recorder)
-        timer.callback()
+        _, stop = photo_running(recorder)
+        stop.callback()
 
         assert calls == ["photo", "idle"]
+
+    def test_not_called_when_stats_start_recording(self, recorder):
+        calls = []
+        photo_in_progress(recorder)
+        recorder.add_listener(lambda: calls.append(1))
+        recorder.handle_stats(stats(60.0))
+
+        assert calls == []
 
     def test_not_called_when_nothing_changed(self, recorder):
         calls = []
         recorder.add_listener(lambda: calls.append(1))
 
         recorder.stop_video()
-        recorder.handle_stats(stats(3))
+        recorder.handle_stats(stats(60.0))
         recorder.start_video()
         calls.clear()
         recorder.start_video()
@@ -580,16 +678,14 @@ class TestListeners:
         camera.set_error = RuntimeError("boom")
 
         recorder.start_video()
-        recorder.take_photo()
 
         assert calls == []
 
     def test_not_called_for_stale_timer(self, recorder):
         calls = []
-        timer = photo_in_progress(recorder)
-        recorder.handle_stats(stats(1))
+        no_stats, _ = photo_running(recorder)
         recorder.add_listener(lambda: calls.append(1))
-        timer.callback()
+        no_stats.callback()
 
         assert calls == []
 
@@ -647,17 +743,35 @@ class TestListeners:
 
 
 class TestRace:
-    def test_stats_and_timer_stop_only_once(self, recorder, camera):
-        timer = photo_in_progress(recorder)
+    def test_concurrent_stats_start_recording_once(self, recorder, camera):
+        photo_in_progress(recorder)
         start = threading.Barrier(2)
 
         def fire_stats():
             start.wait()
-            recorder.handle_stats(stats(1))
+            recorder.handle_stats(stats(60.0))
+
+        threads = [threading.Thread(target = fire_stats) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(JOIN_TIMEOUT)
+
+        assert recorder.state == "photo"
+        assert camera.sets == [True]
+        assert len(FakeTimer.created) == 2
+
+    def test_stats_and_no_stats_timer_are_consistent(self, recorder, camera):
+        no_stats = photo_in_progress(recorder)
+        start = threading.Barrier(2)
+
+        def fire_stats():
+            start.wait()
+            recorder.handle_stats(stats(60.0))
 
         def fire_timer():
             start.wait()
-            timer.callback()
+            no_stats.callback()
 
         threads = [threading.Thread(target = fire_stats), threading.Thread(target = fire_timer)]
         for thread in threads:
@@ -665,5 +779,8 @@ class TestRace:
         for thread in threads:
             thread.join(JOIN_TIMEOUT)
 
-        assert recorder.state == "idle"
-        assert camera.sets == [True, False]
+        if recorder.state == "photo":
+            assert camera.sets == [True]
+        else:
+            assert recorder.state == "idle"
+            assert camera.sets in ([], [True, False])
