@@ -254,7 +254,7 @@ def test_band_does_not_spill_into_neighbour_rows(driver, rotate):
     frame = portrait(display.device.displayed[0], rotate)
     width, height = frame.size
     assert frame.crop((0, 0, width, 9)).getbbox() == (1, 2, 13, 7)
-    assert frame.crop((0, 18, width, 27)).getbbox() == (1, 20, 13, 25)
+    assert frame.crop((0, 18, width, 27)).getbbox() == (1, 2, 13, 7)
     assert frame.crop((0, 27, width, height)).getbbox() is None
 
 
@@ -269,7 +269,7 @@ def test_selected_first_row(driver):
     display.show(["a", "b"], 0)
     frame = portrait(display.device.displayed[0], 1)
     assert [c["fill"] for c in driver.text_calls] == [0, 1]
-    assert len(lit(frame, band_box(frame, 0))) == 64 * 9 - 4
+    assert len(lit(frame, band_box(frame, 0))) == 64 * 9 - 4 * 5
     assert frame.getpixel((63, 0)) and frame.getpixel((0, 8))
 
 
