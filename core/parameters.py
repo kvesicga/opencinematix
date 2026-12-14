@@ -31,6 +31,9 @@ class ParameterRegistry:
     def parameter_name(self, key):
         return self.names_by_key.get(key)
 
+    def needs_confirm(self, parameter):
+        return self.parameters[parameter].get("confirm", False)
+
     def is_valid(self, parameter, value):
         definition = self.parameters[parameter]
 

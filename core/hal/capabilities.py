@@ -18,8 +18,11 @@ class RelativeDelta(ABC):
 
 
 class TextSurface(ABC):
-    """Renders lines of text. A small display."""
+    """Renders lines of text. A small display.
+
+    The row at index selected is highlighted. None highlights nothing.
+    """
 
     @abstractmethod
-    def show(self, lines):
+    def show(self, lines, selected = None):
         ...

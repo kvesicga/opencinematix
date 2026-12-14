@@ -84,3 +84,11 @@ def test_unknown_type_raises(registry):
 
     with pytest.raises(ValueError):
         registry.convert("broken", "1")
+
+
+def test_needs_confirm_true_for_sensor_mode(registry):
+    assert registry.needs_confirm("sensor_mode") is True
+
+
+def test_needs_confirm_false_by_default(registry):
+    assert registry.needs_confirm("iso") is False

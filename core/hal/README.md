@@ -45,17 +45,24 @@ raises, because a handler still running touches a closed object.
 
 The encoder splits into a decoder and a driver. `QuadratureDecoder` is a
 state machine with no hardware knowledge and is fully covered by
-`tests/test_quadrature.py`. The driver only feeds it pin levels.
+`tests/test_quadrature.py`. The driver only feeds it pin levels and edge
+timestamps.
 
-Debouncing happens in the transition table, not on a timer. A bouncing
-contact produces transitions that are mechanically impossible, and those are
-not in the table, so they are discarded. This is why the encoder driver must
-not set `bounce_time`: a timer would swallow real edges during fast turns.
+The decoder collects the timed states of one excursion, from leaving rest
+until returning. It decides once per excursion. Short glitches are dropped
+there, not by a timer. This is why the encoder driver must not set
+`bounce_time`: a timer would swallow real edges during fast turns.
+
+The EC11 on the combo board rests at A=0, B=1 and emits four edges per
+detent. Near the detent A and B switch almost together and often arrive out
+of order. The gap between the last two edges then gives the direction. See
+[ADR 0002](../../docs/decisions/0002-encoder-decoding.md) for the
+measurements.
+
+`rest`, `glitch_ns` and `snap_ns` are parameters. A different encoder needs
+a new capture with `scripts/gpio_probe.py` and may need other values.
 
 The button has no such logic and does need `bounce_time`, currently 50 ms.
-
-`DETENT = 4` because this encoder emits four edges per detent. Others emit
-two.
 
 ## oled_display.py
 
@@ -64,6 +71,12 @@ right device class.
 
 `show()` draws into an off-screen canvas and transfers it in one go when the
 block ends. Drawing line by line straight to the display would flicker.
+
+Text uses luma's `TINY_FONT` on rows 9 pixels high. The row at `selected`
+is drawn as a filled band with inverted text. `None` draws no band.
+
+Text is drawn in capitals only, because `TINY_FONT` has no readable lower
+case. The first row starts 2 pixels below the top edge.
 
 `capacity` is derived from the device height, so it follows a rotation
 instead of being fixed. Lines beyond it are dropped; scrolling is menu logic,
