@@ -1,4 +1,5 @@
 import pytest
+import yaml
 
 from core.parameters import ParameterRegistry
 from ui.menu_controller import MenuController
@@ -40,13 +41,44 @@ def test_starts_in_browse_mode(controller):
 
 
 def test_browse_lists_parameter_labels(controller):
-    assert controller.lines()[0] == "> ISO"
+    assert controller.view()[0][0] == "ISO"
+
+
+def test_browse_selects_first_row_initially(controller):
+    assert controller.view()[1] == 0
+
+
+def test_browse_has_exactly_the_menu_parameters(controller):
+    lines, _ = controller.view()
+
+    assert lines == ["ISO", "SHUTTER", "FPS", "WB", "MODE"]
+
+
+def test_browse_leaves_out_recording(controller):
+    lines, _ = controller.view()
+
+    assert "REC" not in lines
+
+
+def test_registry_still_knows_recording(registry):
+    assert "is_recording" in registry.parameters
+
+
+def test_press_on_every_browse_entry_enters_edit(registry, camera):
+    count = len(MenuController(registry, camera).view()[0])
+
+    for position in range(count):
+        controller = MenuController(registry, camera)
+        controller.rotate(position)
+        controller.press()
+
+        assert controller.mode == "edit"
 
 
 def test_rotate_in_browse_changes_selected_parameter(controller):
     controller.rotate(1)
 
-    assert controller.lines()[1] == "> SHUTTER"
+    assert controller.view() == (["ISO", "SHUTTER", "FPS", "WB", "MODE"], 1)
 
 
 def test_press_in_browse_enters_edit_mode(controller):
@@ -58,14 +90,15 @@ def test_press_in_browse_enters_edit_mode(controller):
 def test_edit_lists_values_of_selected_parameter(controller):
     controller.press()
 
-    assert controller.lines() == ["> 100", "  200", "  400", "  800", "  1600", "  3200"]
+    assert controller.view() == (["100", "200", "400", "800", "1600", "3200"], 0)
 
 
 def test_edit_shows_enum_names_not_numbers(controller):
     controller.rotate(3)
     controller.press()
+    lines, selected = controller.view()
 
-    assert "> auto" in controller.lines()
+    assert lines[selected] == "auto"
 
 
 def test_edit_starts_on_current_camera_value(registry):
@@ -74,15 +107,18 @@ def test_edit_starts_on_current_camera_value(registry):
 
     controller.rotate(3)
     controller.press()
+    lines, selected = controller.view()
 
-    assert "> incandescent" in controller.lines()
+    assert lines[selected] == "incandescent"
 
 
 def test_edit_shows_sensor_mode_names(controller):
     controller.rotate(4)
     controller.press()
+    lines, selected = controller.view()
 
-    assert controller.lines()[0] == "> 2028x1080x12"
+    assert lines[selected] == "2028x1080x12"
+    assert selected == 0
 
 
 def test_rotate_in_edit_writes_immediately_for_plain_values(controller, camera):
@@ -137,31 +173,38 @@ def test_press_in_edit_returns_to_correct_browse_position(controller):
     controller.rotate(1)
     controller.press()
     controller.press()
+    lines, selected = controller.view()
 
-    assert controller.lines()[1] == "> SHUTTER"
+    assert lines[selected] == "SHUTTER"
 
 
-def test_lines_without_capacity_return_all_entries(controller):
-    assert len(controller.lines()) == 6
+def test_view_without_capacity_returns_all_entries(controller):
+    assert len(controller.view()[0]) == 5
+
+
+def test_view_none_capacity_matches_default(controller):
+    assert controller.view(None) == controller.view()
 
 
 def test_browse_capacity_limits_line_count(controller):
-    assert len(controller.lines(5)) == 5
+    lines, _ = controller.view(3)
+
+    assert len(lines) == 3
 
 
-def test_browse_last_parameter_is_last_line_with_capacity(controller):
-    controller.rotate(5)
+def test_browse_last_parameter_is_last_row_with_capacity(controller):
+    controller.rotate(4)
+    lines, selected = controller.view(3)
 
-    lines = controller.lines(5)
-
-    assert len(lines) == 5
-    assert lines[-1] == "> REC"
+    assert lines[selected] == "MODE"
+    assert selected == 2
 
 
 def test_browse_wrap_backward_shows_last_parameter_with_capacity(controller):
     controller.rotate(-1)
+    lines, selected = controller.view(3)
 
-    assert controller.lines(5)[-1] == "> REC"
+    assert lines[selected] == "MODE"
 
 
 def test_edit_capacity_shows_selection_near_end_of_list(registry):
@@ -170,10 +213,11 @@ def test_edit_capacity_shows_selection_near_end_of_list(registry):
 
     controller.rotate(2)
     controller.press()
-    lines = controller.lines(5)
+    lines, selected = controller.view(5)
 
     assert len(lines) == 5
-    assert lines[-1] == "> 60"
+    assert lines[selected] == "60"
+    assert selected == 4
 
 
 def test_edit_capacity_keeps_selection_visible_after_rotate(registry):
@@ -182,14 +226,68 @@ def test_edit_capacity_keeps_selection_visible_after_rotate(registry):
 
     controller.rotate(2)
     controller.press()
-    controller.lines(5)
+    controller.view(5)
     controller.rotate(-4)
+    lines, selected = controller.view(5)
 
-    assert "> 29.97" in controller.lines(5)
+    assert lines[selected] == "29.97"
 
 
 def test_edit_capacity_without_current_value_starts_at_top(controller):
     controller.rotate(2)
     controller.press()
+    lines, selected = controller.view(5)
 
-    assert controller.lines(5)[0] == "> 23.976"
+    assert lines[0] == "23.976"
+    assert selected == 0
+
+
+SENSOR = {
+    "sensor": "test",
+    "packing": "P",
+    "default_mode": "m1",
+    "modes": {"m1": {"width": 1, "height": 1, "bit_depth": 12, "max_fps": 30}},
+}
+
+HIDDEN_CONFIG = {
+    "sensor": "test",
+    "parameters": {
+        "iso": {"key": "iso", "type": "int", "values": [100, 200], "label": "ISO"},
+        "rec": {"key": "rec", "type": "bool", "label": "REC", "menu": False},
+        "fps": {"key": "fps", "type": "int", "values": [24, 25], "label": "FPS", "menu": True},
+    },
+}
+
+
+@pytest.fixture
+def hidden_registry(tmp_path):
+    (tmp_path / "sensors").mkdir()
+    (tmp_path / "sensors" / "test.yaml").write_text(yaml.safe_dump(SENSOR))
+    path = tmp_path / "parameters.yaml"
+    path.write_text(yaml.safe_dump(HIDDEN_CONFIG))
+    return ParameterRegistry(path)
+
+
+def test_menu_false_parameter_is_left_out_of_browse(hidden_registry, camera):
+    controller = MenuController(hidden_registry, camera)
+
+    assert controller.view()[0] == ["ISO", "FPS"]
+
+
+def test_parameter_without_menu_key_is_included(hidden_registry, camera):
+    controller = MenuController(hidden_registry, camera)
+
+    assert "ISO" in controller.view()[0]
+
+
+def test_menu_false_parameter_stays_in_registry(hidden_registry):
+    assert "rec" in hidden_registry.parameters
+
+
+def test_press_after_hidden_parameter_edits_the_right_one(hidden_registry, camera):
+    controller = MenuController(hidden_registry, camera)
+
+    controller.rotate(1)
+    controller.press()
+
+    assert controller.view()[0] == ["24", "25"]
