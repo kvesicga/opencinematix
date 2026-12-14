@@ -1,6 +1,22 @@
 # Physical controls. BCM pin numbers.
-# display rotate: 90 degree clockwise steps.
-menu:
-  encoder: {pin_a: 17, pin_b: 27, rest: [0, 1]}
-  press: {pin: 22}
-  display: {port: 1, address: 0x3c, rotate: 1}
+# oled rotate: 90 degree clockwise steps.
+# rec_button is GPIO 5 (pin 29), ground on pin 30.
+devices:
+  - id: menu_encoder
+    driver: rotary_encoder
+    config: {pin_a: 17, pin_b: 27, rest: [0, 1]}
+  - id: menu_button
+    driver: push_button
+    config: {pin: 22, debounce_ms: 50}
+  - id: rec_button
+    driver: push_button
+    config: {pin: 5, debounce_ms: 50}
+  - id: oled
+    driver: oled_display
+    config: {port: 1, address: 0x3c, rotate: 1}
+
+bindings:
+  - {from: menu_encoder, to: menu.rotate}
+  - {from: menu_button, to: menu.press}
+  - {from: oled, to: menu.display}
+  - {from: rec_button, to: recording.trigger, hold_ms: 500}
