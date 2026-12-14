@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import signal
 import threading
@@ -32,6 +33,7 @@ class MenuApp:
         self.controller = controller
         self.display = display
         self.lock = threading.Lock()
+        self.closed = False
 
     def start(self):
         with self.lock:
@@ -46,16 +48,32 @@ class MenuApp:
     def press(self):
         self._apply(self.controller.press)
 
+    def close(self):
+        with self.lock:
+            self.closed = True
+
     def _apply(self, action, *args):
         with self.lock:
+            if self.closed:
+                return
             try:
                 action(*args)
             except Exception:
                 logger.exception("menu action failed")
-            self.render()
+            try:
+                self.render()
+            except Exception:
+                logger.exception("menu render failed")
 
 
-def main():
+def guarded(step, name):
+    try:
+        step()
+    except Exception:
+        logger.exception("cleanup failed: %s", name)
+
+
+def main(stop = None):
     from control.camera_state import CameraState
     from control.redis_client import RedisClient
     from core.hal.drivers.oled_display import OledDisplay
@@ -66,42 +84,49 @@ def main():
 
     logging.basicConfig(level = logging.INFO)
 
+    if stop is None:
+        stop = threading.Event()
+        signal.signal(signal.SIGINT, lambda signum, frame: stop.set())
+        signal.signal(signal.SIGTERM, lambda signum, frame: stop.set())
+
     controls = load_controls()
     registry = ParameterRegistry("config/parameters.yaml")
     client = RedisClient()
     camera = CameraState(registry, client)
     controller = MenuController(registry, camera)
 
-    display = OledDisplay(
-        address = controls["display"]["address"],
-        port = controls["display"]["port"],
-    )
-    app = MenuApp(controller, display)
+    inputs = []
 
-    encoder = RotaryEncoder(
-        controls["encoder"]["pin_a"],
-        controls["encoder"]["pin_b"],
-        rest = controls["encoder"]["rest"],
-    )
-    button = PushButton(controls["press"]["pin"])
+    def close_inputs():
+        for name, close in inputs:
+            guarded(close, name)
 
-    def stop(signum, frame):
-        raise KeyboardInterrupt
+    with contextlib.ExitStack() as stack:
+        display = OledDisplay(
+            address = controls["display"]["address"],
+            port = controls["display"]["port"],
+        )
+        stack.callback(guarded, display.close, "display.close")
+        stack.callback(guarded, display.clear, "display.clear")
+        stack.callback(close_inputs)
 
-    signal.signal(signal.SIGTERM, stop)
+        app = MenuApp(controller, display)
+        inputs.append(("app.close", app.close))
 
-    try:
+        encoder = RotaryEncoder(
+            controls["encoder"]["pin_a"],
+            controls["encoder"]["pin_b"],
+            rest = controls["encoder"]["rest"],
+        )
+        inputs.append(("encoder.close", encoder.close))
+
+        button = PushButton(controls["press"]["pin"])
+        inputs.append(("button.close", button.close))
+
         encoder.on_delta(app.rotate)
         button.on_trigger(app.press)
         app.start()
-        signal.pause()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        encoder.close()
-        button.close()
-        display.clear()
-        display.close()
+        stop.wait()
 
 
 if __name__ == "__main__":
