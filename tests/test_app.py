@@ -80,7 +80,7 @@ def test_load_controls_real_file(app_module):
 
     assert controls["encoder"]["pin_a"] == 17
     assert controls["encoder"]["pin_b"] == 27
-    assert controls["press"]["pin"] == 5
+    assert controls["press"]["pin"] == 22
     assert controls["display"]["port"] == 1
 
 
