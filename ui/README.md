@@ -11,3 +11,11 @@ directly to DRM.
 Talks only through `control/`. If the UI can be deleted and the camera is
 still fully operable through the API and physical controls, the layering is
 correct.
+
+## Running
+
+Run `python3 -m ui.app` from the repo root.
+
+Pins and display settings come from `config/controls.yaml`. The press
+button is on GPIO 5 for now, because the PSH switch of the combo board does
+not switch.
