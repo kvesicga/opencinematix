@@ -28,12 +28,18 @@ class OledDisplay(TextSurface):
         return (self._size[1] - TOP_MARGIN) // LINE_HEIGHT
 
     def show(self, lines, selected = None):
+        if selected is None:
+            selected = set()
+        elif isinstance(selected, int):
+            selected = {selected}
+        else:
+            selected = set(selected)
         width, height = self._size
         image = Image.new("1", (width, height))
         draw = ImageDraw.Draw(image)
         for row, line in enumerate(lines[:self.capacity]):
             y = TOP_MARGIN + row * LINE_HEIGHT
-            highlighted = selected is not None and row == selected
+            highlighted = row in selected
             if highlighted:
                 draw.rectangle((0, y, width - 1, y + LINE_HEIGHT - 1), fill = 1)
             text(draw, (1, y + 2), str(line).upper(), fill = 0 if highlighted else 1, font = TINY_FONT)
