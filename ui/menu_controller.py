@@ -6,7 +6,10 @@ class MenuController:
         self.registry = registry
         self.camera = camera
 
-        self.parameter_names = list(registry.parameters.keys())
+        self.parameter_names = [
+            name for name, definition in registry.parameters.items()
+            if definition.get("menu", True)
+        ]
         labels = [registry.parameters[name]["label"] for name in self.parameter_names]
 
         self.browse_menu = Menu(labels)
@@ -24,8 +27,8 @@ class MenuController:
 
         return self.edit_menu
 
-    def lines(self, capacity = None):
-        return self._active_menu().lines(capacity)
+    def view(self, capacity = None):
+        return self._active_menu().view(capacity)
 
     def rotate(self, steps):
         self._active_menu().rotate(steps)

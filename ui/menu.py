@@ -18,17 +18,10 @@ class Menu:
             self.top = self.index - capacity + 1
         self.top = max(0, min(self.top, len(self.entries) - capacity))
 
-    def lines(self, capacity = None):
-        result = []
-        for idx, entry in enumerate(self.entries):
-            if idx == self.index:
-                prefix = "> "
-            else:
-                prefix = "  "
-            result.append(prefix + entry)
-
+    def view(self, capacity = None):
         if capacity is None:
-            return result
+            return list(self.entries), self.index
 
         self._adjust_window(capacity)
-        return result[self.top:self.top + capacity]
+        window = self.entries[self.top:self.top + capacity]
+        return window, self.index - self.top

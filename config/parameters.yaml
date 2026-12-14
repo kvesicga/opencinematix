@@ -6,6 +6,7 @@
 # range    continuous [min, max], encoder walks it
 # live     may change while recording
 # confirm  menu writes only on a second press, not while turning
+# menu     false hides it from the OLED menu
 #
 # The sensor is fixed by what is wired to the CSI port, not chosen at
 # runtime. It selects config/sensors/<name>.yaml, which supplies the
@@ -68,4 +69,5 @@ parameters:
     type: bool
     default: false
     live: true
+    menu: false
     label: REC
