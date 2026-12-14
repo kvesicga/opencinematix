@@ -3,6 +3,7 @@ import threading
 
 import pytest
 
+from control import recorder as recorder_module
 from control.recorder import Recorder
 
 JOIN_TIMEOUT = 2.0
@@ -83,6 +84,21 @@ def photo_in_progress(recorder, baseline = None):
         recorder.handle_stats(stats(baseline))
     recorder.take_photo()
     return FakeTimer.created[-1]
+
+
+class TestConstants:
+    def test_state_constants(self):
+        assert recorder_module.IDLE == "idle"
+        assert recorder_module.PHOTO == "photo"
+        assert recorder_module.VIDEO == "video"
+
+    def test_state_uses_constants(self, recorder):
+        assert recorder.state == recorder_module.IDLE
+        recorder.start_video()
+        assert recorder.state == recorder_module.VIDEO
+        recorder.stop_video()
+        recorder.take_photo()
+        assert recorder.state == recorder_module.PHOTO
 
 
 class TestStartup:
@@ -410,15 +426,60 @@ class TestPhotoTimeout:
         assert camera.sets == [True, False]
         assert any(r.levelno == logging.WARNING for r in caplog.records)
 
-    def test_timeout_goes_idle_even_if_set_raises(self, recorder, camera, caplog):
+    def test_timeout_set_error_goes_to_video_and_logs(self, recorder, camera, caplog):
         timer = photo_in_progress(recorder)
         camera.set_error = RuntimeError("boom")
 
         with caplog.at_level(logging.DEBUG):
             timer.callback()
 
+        assert recorder.state == "video"
+        assert any(r.levelno >= logging.ERROR and r.exc_info for r in caplog.records)
+
+    def test_timeout_set_error_notifies_listeners(self, recorder, camera):
+        calls = []
+        timer = photo_in_progress(recorder)
+        recorder.add_listener(lambda: calls.append(recorder.state))
+        camera.set_error = RuntimeError("boom")
+
+        timer.callback()
+
+        assert calls == ["video"]
+
+    def test_timeout_set_error_elapsed_counts_from_timeout(self, recorder, camera, clock):
+        timer = photo_in_progress(recorder)
+        clock.now += 2.0
+        camera.set_error = RuntimeError("boom")
+        timer.callback()
+        clock.now += 3.5
+
+        assert recorder.elapsed() == pytest.approx(3.5)
+
+    def test_stop_video_after_failed_timeout_goes_idle(self, recorder, camera):
+        timer = photo_in_progress(recorder)
+        camera.set_error = RuntimeError("boom")
+        timer.callback()
+        camera.set_error = None
+        recorder.stop_video()
+
         assert recorder.state == "idle"
-        assert any(r.levelno >= logging.ERROR for r in caplog.records)
+        assert camera.sets == [True, False]
+        assert recorder.elapsed() is None
+
+    def test_failed_timeout_stays_video_when_stop_fails_again(self, recorder, camera):
+        timer = photo_in_progress(recorder)
+        camera.set_error = RuntimeError("boom")
+        timer.callback()
+        recorder.stop_video()
+
+        assert recorder.state == "video"
+
+    def test_timeout_success_stays_idle(self, recorder, camera):
+        timer = photo_in_progress(recorder)
+        timer.callback()
+
+        assert recorder.state == "idle"
+        assert recorder.elapsed() is None
 
     def test_timer_after_stats_end_does_nothing(self, recorder, camera):
         timer = photo_in_progress(recorder)

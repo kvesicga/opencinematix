@@ -234,6 +234,18 @@ def test_invalid_json_is_logged_and_dropped(stats_client, clean_db, caplog):
     assert any(r.levelno == logging.WARNING for r in caplog.records)
 
 
+@pytest.mark.parametrize("payload", ["[1, 2]", "5", '"x"', "null", "true"])
+def test_non_object_json_is_logged_and_dropped(stats_client, clean_db, caplog, payload):
+    with caplog.at_level(logging.WARNING):
+        clean_db.publish(TEST_STATS_CHANNEL, payload)
+        clean_db.publish(TEST_STATS_CHANNEL, '{"frameCount": 4}')
+
+        assert stats_client.stats.wait()
+
+    assert stats_client.stats.calls == [{"frameCount": 4}]
+    assert any(r.levelno == logging.WARNING for r in caplog.records)
+
+
 def test_listener_survives_invalid_json(stats_client, clean_db):
     clean_db.publish(TEST_STATS_CHANNEL, "garbage")
     clean_db.publish(TEST_STATS_CHANNEL, '{"frameCount": 3}')

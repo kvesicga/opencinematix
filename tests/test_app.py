@@ -500,6 +500,16 @@ def test_video_renders_status_row_above_menu(app_module, controller, display):
     assert display.selections == [(0, 2)]
 
 
+@pytest.mark.parametrize("name, text", [("VIDEO", "REC 01:15"), ("PHOTO", "PHOTO")])
+def test_recorder_constants_drive_status_row(app_module, controller, display, name, text):
+    from control import recorder as recorder_module
+
+    app, _ = make_app(app_module, controller, display, getattr(recorder_module, name), 75)
+    app.start()
+
+    assert display.shown[0][0] == text
+
+
 def test_photo_renders_photo_status(app_module, controller, display):
     app, _ = make_app(app_module, controller, display, "photo")
     app.start()

@@ -110,14 +110,61 @@ def test_photo_running_press_and_release_are_ignored():
     assert FakeTimer.created == []
 
 
-def test_second_press_without_release_is_ignored():
+def test_second_press_without_release_starts_new_gesture():
     trigger, recorder = make()
     trigger.on_state(True)
     trigger.on_state(True)
-    assert len(FakeTimer.created) == 1
+    assert len(FakeTimer.created) == 2
+    assert FakeTimer.created[0].cancelled
+    assert not FakeTimer.created[1].cancelled
     assert recorder.calls == []
     trigger.on_state(False)
     assert recorder.calls == ["take_photo"]
+
+
+def test_stale_timer_of_replaced_press_does_nothing():
+    trigger, recorder = make()
+    trigger.on_state(True)
+    trigger.on_state(True)
+    FakeTimer.created[0].fire()
+    assert recorder.calls == []
+    FakeTimer.created[1].fire()
+    assert recorder.calls == ["start_video"]
+
+
+def test_second_press_during_video_stops_it():
+    trigger, recorder = make()
+    trigger.on_state(True)
+    FakeTimer.created[0].fire()
+    assert recorder.calls == ["start_video"]
+    recorder.state = "video"
+    trigger.on_state(True)
+    assert recorder.calls == ["start_video", "stop_video"]
+    assert len(FakeTimer.created) == 1
+    trigger.on_state(False)
+    assert recorder.calls == ["start_video", "stop_video"]
+
+
+def test_second_press_with_video_state_cancels_old_timer_and_stops():
+    trigger, recorder = make()
+    trigger.on_state(True)
+    recorder.state = "video"
+    trigger.on_state(True)
+    assert FakeTimer.created[0].cancelled
+    assert recorder.calls == ["stop_video"]
+    FakeTimer.created[0].fire()
+    assert recorder.calls == ["stop_video"]
+
+
+@pytest.mark.parametrize("hold_ms", [500, 1])
+def test_valid_hold_ms_is_accepted(hold_ms):
+    make(hold_ms = hold_ms)
+
+
+@pytest.mark.parametrize("hold_ms", [0, -5, "500", 1.5, True, None])
+def test_invalid_hold_ms_raises_value_error(hold_ms):
+    with pytest.raises(ValueError):
+        RecordTrigger(FakeRecorder(), hold_ms = hold_ms, timer = FakeTimer)
 
 
 def test_release_without_press_is_ignored():

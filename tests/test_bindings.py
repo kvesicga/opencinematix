@@ -240,6 +240,18 @@ def test_binding_without_to_is_rejected(load):
         load(full("  - {from: rec_button}\n"))
 
 
+@pytest.mark.parametrize("value", ["[menu_button]", "5", "null", "true", "{a: b}"])
+def test_binding_from_not_a_string_is_rejected(load, value):
+    with pytest.raises(ValueError, match = "from"):
+        load(full(f"  - {{from: {value}, to: recording.trigger}}\n"))
+
+
+@pytest.mark.parametrize("value", ["[recording.trigger]", "5", "null", "true", "{a: b}"])
+def test_binding_to_not_a_string_is_rejected(load, value):
+    with pytest.raises(ValueError, match = "to"):
+        load(full(f"  - {{from: rec_button, to: {value}}}\n"))
+
+
 def test_binding_from_unknown_device_is_rejected(load):
     with pytest.raises(ValueError, match = "ghost"):
         load(full("  - {from: ghost, to: recording.trigger}\n"))
