@@ -264,7 +264,7 @@ def hidden_registry(tmp_path):
     (tmp_path / "sensors").mkdir()
     (tmp_path / "sensors" / "test.yaml").write_text(yaml.safe_dump(SENSOR))
     path = tmp_path / "parameters.yaml"
-    path.write_text(yaml.safe_dump(HIDDEN_CONFIG))
+    path.write_text(yaml.safe_dump(HIDDEN_CONFIG, sort_keys = False))
     return ParameterRegistry(path)
 
 
