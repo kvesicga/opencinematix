@@ -3,6 +3,7 @@ import logging
 import signal
 import sys
 import threading
+import time
 import types
 from pathlib import Path
 
@@ -85,6 +86,7 @@ def test_load_controls_real_file(app_module):
     assert controls["encoder"]["pin_b"] == 27
     assert controls["press"]["pin"] == 22
     assert controls["display"]["port"] == 1
+    assert controls["display"]["rotate"] == 1
 
 
 def test_load_controls_default_path(app_module):
@@ -111,6 +113,21 @@ def test_load_controls_tmp_file(app_module, tmp_path):
     assert controls["encoder"]["rest"] == (0, 1)
     assert controls["press"] == {"pin": 5}
     assert controls["display"]["port"] == 1
+
+
+def test_load_controls_display_without_rotate(app_module, tmp_path):
+    controls = app_module.load_controls(write_yaml(tmp_path, VALID))
+
+    assert "rotate" not in controls["display"]
+    assert controls["display"]["port"] == 1
+
+
+def test_load_controls_display_rotate_passthrough(app_module, tmp_path):
+    data = {"menu": {**VALID["menu"], "display": {"port": 1, "address": 0x3c, "rotate": 3}}}
+
+    controls = app_module.load_controls(write_yaml(tmp_path, data))
+
+    assert controls["display"]["rotate"] == 3
 
 
 def test_load_controls_missing_menu(app_module, tmp_path):
@@ -441,6 +458,11 @@ class Hardware:
         self.fail = {}
         self.callbacks = {}
         self.show_hook = None
+        self.drawn = []
+        self.drawing = False
+        self.clear_while_drawing = False
+        self.display_kwargs = None
+        self.rotations = 0
 
 
 def make_device(hw, name, methods):
@@ -480,10 +502,11 @@ def hw(monkeypatch):
             hw.log.append("controller")
 
         def lines(self, capacity):
-            return ["x"]
+            return [f"x{hw.rotations}"]
 
         def rotate(self, steps):
             hw.log.append("controller.rotate")
+            hw.rotations += 1
 
         def press(self):
             hw.log.append("controller.press")
@@ -493,17 +516,25 @@ def hw(monkeypatch):
 
         def __init__(self, *args, **kwargs):
             hw.log.append("display.new")
+            hw.display_kwargs = kwargs
             error = hw.fail.get("display.new")
             if error:
                 raise error
 
         def show(self, lines):
             hw.log.append("display.show")
-            if hw.show_hook:
-                hw.show_hook()
+            hw.drawn.append(lines)
+            hw.drawing = True
+            try:
+                if hw.show_hook:
+                    hw.show_hook()
+            finally:
+                hw.drawing = False
 
         def clear(self):
             hw.log.append("display.clear")
+            if hw.drawing:
+                hw.clear_while_drawing = True
             error = hw.fail.get("display.clear")
             if error:
                 raise error
@@ -571,10 +602,26 @@ def stopped():
     return event
 
 
+def stop_on_show(hw, count = 1):
+    stop = threading.Event()
+
+    def hook():
+        if len(hw.drawn) >= count:
+            stop.set()
+
+    hw.show_hook = hook
+    return stop
+
+
+def leaked_threads(before):
+    return [t for t in threading.enumerate() if t not in before and t.is_alive()]
+
+
 def test_main_renders_once_at_startup(app_module, hw):
-    app_module.main(stopped())
+    app_module.main(stop_on_show(hw))
 
     assert hw.log.count("display.show") == 1
+    assert hw.drawn == [["x0"]]
     assert hw.log.index("display.show") > hw.log.index("button.new")
 
 
@@ -585,8 +632,50 @@ def test_main_wires_callbacks(app_module, hw):
     assert callable(hw.callbacks["trigger"])
 
 
-def test_main_cleanup_order(app_module, hw):
+def test_main_passes_rotate_from_config(app_module, hw):
     app_module.main(stopped())
+
+    assert hw.display_kwargs["rotate"] == 1
+    assert hw.display_kwargs["port"] == 1
+    assert hw.display_kwargs["address"] == 0x3c
+
+
+def test_main_rotate_defaults_to_zero(app_module, hw, monkeypatch):
+    real = app_module.load_controls
+
+    def without_rotate(*args, **kwargs):
+        controls = real(*args, **kwargs)
+        controls["display"] = {
+            k: v for k, v in controls["display"].items() if k != "rotate"
+        }
+        return controls
+
+    monkeypatch.setattr(app_module, "load_controls", without_rotate)
+    app_module.main(stopped())
+
+    assert hw.display_kwargs["rotate"] == 0
+
+
+def test_main_wraps_display_in_async_display(app_module, hw, monkeypatch):
+    from ui.async_display import AsyncDisplay
+
+    captured = []
+    real = app_module.MenuApp
+
+    def spy(controller, display):
+        captured.append(display)
+        return real(controller, display)
+
+    monkeypatch.setattr(app_module, "MenuApp", spy)
+    app_module.main(stopped())
+
+    assert len(captured) == 1
+    assert isinstance(captured[0], AsyncDisplay)
+    assert captured[0].capacity == 5
+
+
+def test_main_cleanup_order(app_module, hw):
+    app_module.main(stop_on_show(hw))
 
     start = hw.log.index("display.show")
     assert hw.log[start + 1:] == [
@@ -597,13 +686,43 @@ def test_main_cleanup_order(app_module, hw):
     ]
 
 
+def test_main_no_show_after_clear(app_module, hw):
+    app_module.main(stop_on_show(hw))
+
+    clear = hw.log.index("display.clear")
+    assert "display.show" not in hw.log[clear:]
+
+
+def test_main_waits_for_drawing_before_clear(app_module, hw):
+    stop = threading.Event()
+
+    def slow():
+        stop.set()
+        time.sleep(0.3)
+
+    hw.show_hook = slow
+    app_module.main(stop)
+
+    assert hw.clear_while_drawing is False
+    assert hw.log.count("display.show") == 1
+    assert hw.log[-2:] == ["display.clear", "display.close"]
+
+
+def test_main_leaves_no_worker_thread(app_module, hw):
+    before = set(threading.enumerate())
+
+    app_module.main(stop_on_show(hw))
+
+    assert leaked_threads(before) == []
+
+
 def test_main_closes_app_before_devices(app_module, hw):
     def probe():
         hw.callbacks["delta"](1)
         hw.callbacks["trigger"]()
 
     hw.close_probe = probe
-    app_module.main(stopped())
+    app_module.main(stop_on_show(hw))
 
     assert hw.log.count("display.show") == 1
     assert "controller.rotate" not in hw.log
@@ -611,23 +730,24 @@ def test_main_closes_app_before_devices(app_module, hw):
 
 
 def test_main_callbacks_work_before_close(app_module, hw):
-    stop = threading.Event()
     fired = threading.Event()
+    stop = threading.Event()
 
     def notify_thread():
         hw.callbacks["delta"](1)
-        stop.set()
 
-    def after_start():
+    def after_show():
         if not fired.is_set():
             fired.set()
             threading.Thread(target = notify_thread, daemon = True).start()
+        if hw.drawn[-1] == ["x1"]:
+            stop.set()
 
-    hw.show_hook = after_start
+    hw.show_hook = after_show
     app_module.main(stop)
 
     assert "controller.rotate" in hw.log
-    assert hw.log.count("display.show") == 2
+    assert hw.drawn[-1] == ["x1"]
 
 
 @pytest.mark.parametrize(
@@ -655,6 +775,16 @@ def test_main_construction_failure_closes_opened_devices(app_module, hw):
     assert hw.log.index("encoder.close") < hw.log.index("display.close")
     assert "button.close" not in hw.log
     assert "display.show" not in hw.log
+
+
+def test_main_construction_failure_leaves_no_worker_thread(app_module, hw):
+    hw.fail["button.new"] = RuntimeError("busy")
+    before = set(threading.enumerate())
+
+    with pytest.raises(RuntimeError, match = "busy"):
+        app_module.main(stopped())
+
+    assert leaked_threads(before) == []
 
 
 def test_main_encoder_failure_closes_display_only(app_module, hw):
