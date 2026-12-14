@@ -2,6 +2,8 @@
 
 Status: accepted, 2026-12-14. Rendering superseded in part by
 [0004](0004-display-render-thread.md) and [0005](0005-menu-typography.md).
+The `menu` section of `controls.yaml` superseded by
+[0006](0006-controls-schema.md).
 
 ## Context
 
