@@ -1,53 +1,68 @@
-import contextlib
 import logging
 import signal
 import threading
 
-import yaml
+from control.recorder import IDLE, VIDEO
 
 logger = logging.getLogger(__name__)
 
-SECTIONS = ("encoder", "press", "display")
+TARGETS = {
+    "menu.rotate": ("RelativeDelta", True),
+    "menu.press": ("DiscreteTrigger", True),
+    "menu.display": ("TextSurface", True),
+    "recording.trigger": ("TwoState", False),
+}
 
-
-def load_controls(path = "config/controls.yaml"):
-    with open(path) as f:
-        data = yaml.safe_load(f)
-
-    if not isinstance(data, dict) or not isinstance(data.get("menu"), dict):
-        raise ValueError(f"{path}: missing 'menu' section")
-
-    menu = data["menu"]
-    for section in SECTIONS:
-        if section not in menu:
-            raise ValueError(f"{path}: menu is missing '{section}'")
-
-    controls = dict(menu)
-    controls["encoder"] = dict(menu["encoder"])
-    controls["encoder"]["rest"] = tuple(controls["encoder"]["rest"])
-    return controls
+DEFAULT_HOLD_MS = 500
+TICK_SECONDS = 0.25
 
 
 class MenuApp:
-    def __init__(self, controller, display):
+    def __init__(self, controller, display, recorder = None):
         self.controller = controller
         self.display = display
+        self.recorder = recorder
         self.lock = threading.Lock()
         self.closed = False
+        if recorder is not None:
+            recorder.add_listener(self.refresh)
 
     def start(self):
         with self.lock:
             self.render()
 
     def render(self):
-        lines, selected = self.controller.view(self.display.capacity)
-        self.display.show(lines, selected)
+        state = IDLE if self.recorder is None else self.recorder.state
+        if state == IDLE:
+            lines, selected = self.controller.view(self.display.capacity)
+            self.display.show(lines, selected)
+            return
+
+        if state == VIDEO:
+            seconds = int(self.recorder.elapsed() or 0)
+            status = f"REC {seconds // 60:02d}:{seconds % 60:02d}"
+        else:
+            status = "PHOTO"
+        lines, selected = self.controller.view(self.display.capacity - 1)
+        marked = (0,) if selected is None else (0, selected + 1)
+        self.display.show([status, *lines], marked)
 
     def rotate(self, steps):
         self._apply(self.controller.rotate, steps)
 
     def press(self):
         self._apply(self.controller.press)
+
+    def refresh(self):
+        with self.lock:
+            if self.closed:
+                return
+            self._render_logged()
+
+    def tick(self):
+        if self.recorder is None or self.recorder.state == IDLE:
+            return
+        self.refresh()
 
     def close(self):
         with self.lock:
@@ -61,10 +76,13 @@ class MenuApp:
                 action(*args)
             except Exception:
                 logger.exception("menu action failed")
-            try:
-                self.render()
-            except Exception:
-                logger.exception("menu render failed")
+            self._render_logged()
+
+    def _render_logged(self):
+        try:
+            self.render()
+        except Exception:
+            logger.exception("menu render failed")
 
 
 def guarded(step, name):
@@ -74,15 +92,16 @@ def guarded(step, name):
         logger.exception("cleanup failed: %s", name)
 
 
-def main(stop = None):
+def main(stop = None, path = "config/controls.yaml"):
     from control.camera_state import CameraState
+    from control.recorder import Recorder
     from control.redis_client import RedisClient
-    from core.hal.drivers.oled_display import OledDisplay
-    from core.hal.drivers.push_button import PushButton
-    from core.hal.drivers.rotary_encoder import RotaryEncoder
+    from core.hal import registry as drivers
+    from core.hal.bindings import load_controls
     from core.parameters import ParameterRegistry
     from ui.async_display import AsyncDisplay
     from ui.menu_controller import MenuController
+    from ui.record_trigger import RecordTrigger
 
     logging.basicConfig(level = logging.INFO)
 
@@ -90,46 +109,52 @@ def main(stop = None):
     if install_handlers:
         stop = threading.Event()
 
-    controls = load_controls()
-    registry = ParameterRegistry("config/parameters.yaml")
+    controls = load_controls(path, TARGETS)
+    bindings = controls.bindings
+    parameters = ParameterRegistry("config/parameters.yaml")
     client = RedisClient()
-    camera = CameraState(registry, client)
-    controller = MenuController(registry, camera)
+    camera = CameraState(parameters, client)
+    controller = MenuController(parameters, camera)
+    recorder = Recorder(camera)
+    client.on_stats = recorder.handle_stats
 
-    inputs = []
+    stages = {"app": [], "trigger": [], "inputs": [], "display": []}
+    built = {}
 
-    def close_inputs():
-        for name, close in inputs:
-            guarded(close, name)
+    def device(target):
+        name = bindings[target]["device"]
+        if name not in built:
+            built[name] = drivers.build(controls.devices[name])
+            if target != "menu.display":
+                stages["inputs"].append((f"{name}.close", built[name].close))
+        return built[name]
 
-    with contextlib.ExitStack() as stack:
-        oled = OledDisplay(
-            address = controls["display"]["address"],
-            port = controls["display"]["port"],
-            rotate = controls["display"].get("rotate", 0),
-        )
-        stack.callback(guarded, oled.close, "display.close")
+    try:
+        trigger = None
+        if "recording.trigger" in bindings:
+            options = bindings["recording.trigger"]["options"]
+            trigger = RecordTrigger(
+                recorder, hold_ms = options.get("hold_ms", DEFAULT_HOLD_MS)
+            )
+            stages["trigger"].append(("trigger.close", trigger.close))
 
+        oled = device("menu.display")
+        stages["display"].append(("display.close", oled.close))
         display = AsyncDisplay(oled)
-        stack.callback(guarded, display.clear, "display.clear")
-        stack.callback(guarded, display.close, "async_display.close")
-        stack.callback(close_inputs)
+        stages["display"].insert(0, ("display.clear", display.clear))
+        stages["display"].insert(0, ("async_display.close", display.close))
 
-        app = MenuApp(controller, display)
-        inputs.append(("app.close", app.close))
+        encoder = device("menu.rotate")
+        button = device("menu.press")
+        rec_button = device("recording.trigger") if trigger is not None else None
 
-        encoder = RotaryEncoder(
-            controls["encoder"]["pin_a"],
-            controls["encoder"]["pin_b"],
-            rest = controls["encoder"]["rest"],
-        )
-        inputs.append(("encoder.close", encoder.close))
-
-        button = PushButton(controls["press"]["pin"])
-        inputs.append(("button.close", button.close))
+        app = MenuApp(controller, display, recorder)
+        stages["app"].append(("app.close", app.close))
 
         encoder.on_delta(app.rotate)
         button.on_trigger(app.press)
+        if trigger is not None:
+            rec_button.on_state(trigger.on_state)
         app.start()
 
         previous = {}
@@ -138,10 +163,15 @@ def main(stop = None):
                 for number in (signal.SIGINT, signal.SIGTERM):
                     previous[number] = signal.getsignal(number)
                     signal.signal(number, lambda signum, frame: stop.set())
-            stop.wait()
+            while not stop.wait(TICK_SECONDS):
+                app.tick()
         finally:
             for number, handler in previous.items():
                 signal.signal(number, handler)
+    finally:
+        for stage in ("app", "trigger", "inputs", "display"):
+            for name, close in stages[stage]:
+                guarded(close, name)
 
 
 if __name__ == "__main__":

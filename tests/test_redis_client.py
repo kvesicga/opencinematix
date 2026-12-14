@@ -1,3 +1,4 @@
+import logging
 import threading
 
 import pytest
@@ -113,3 +114,216 @@ def test_subscribe_confirmation_is_ignored(client, clean_db):
 
     assert client.recorder.wait()
     assert len(client.recorder.calls) == 1
+
+
+TEST_STATS_CHANNEL = "test_stats"
+
+
+class StatsRecorder:
+    """Collects on_stats payloads and lets a test wait for them."""
+
+    def __init__(self, fail_first = False):
+        self.calls = []
+        self.fail_first = fail_first
+        self.received = threading.Event()
+
+    def __call__(self, stats):
+        self.calls.append(stats)
+        self.received.set()
+
+        if self.fail_first and len(self.calls) == 1:
+            raise RuntimeError("boom")
+
+    def wait(self, timeout = TIMEOUT):
+        return self.received.wait(timeout)
+
+
+@pytest.fixture
+def stats_client(clean_db):
+    recorder = Recorder()
+    stats = StatsRecorder()
+
+    c = RedisClient(db = TEST_DB,
+                    channel = TEST_CHANNEL,
+                    on_change = recorder,
+                    stats_channel = TEST_STATS_CHANNEL,
+                    on_stats = stats)
+    c.recorder = recorder
+    c.stats = stats
+
+    return c
+
+
+def test_default_stats_channel():
+    c = RedisClient(db = TEST_DB, channel = TEST_CHANNEL)
+
+    assert c.stats_channel == "cp_stats"
+
+
+def test_stats_channel_is_configurable(stats_client):
+    assert stats_client.stats_channel == TEST_STATS_CHANNEL
+
+
+def test_stats_message_calls_on_stats_with_dict(stats_client, clean_db):
+    clean_db.publish(TEST_STATS_CHANNEL, '{"frameCount": 7, "fps": 24.0}')
+
+    assert stats_client.stats.wait()
+    assert stats_client.stats.calls == [{"frameCount": 7, "fps": 24.0}]
+
+
+def test_stats_callback_runs_on_listener_thread(clean_db):
+    thread_names = []
+    done = threading.Event()
+
+    def on_stats(stats):
+        thread_names.append(threading.current_thread())
+        done.set()
+
+    c = RedisClient(db = TEST_DB,
+                    channel = TEST_CHANNEL,
+                    stats_channel = TEST_STATS_CHANNEL,
+                    on_stats = on_stats)
+
+    clean_db.publish(TEST_STATS_CHANNEL, '{"frameCount": 1}')
+
+    assert done.wait(TIMEOUT)
+    assert thread_names == [c.listener]
+
+
+def test_stats_message_does_not_call_on_change(stats_client, clean_db):
+    clean_db.publish(TEST_STATS_CHANNEL, '{"frameCount": 1}')
+
+    assert stats_client.stats.wait()
+    assert not stats_client.recorder.wait(0.3)
+    assert stats_client.recorder.calls == []
+
+
+def test_control_message_does_not_call_on_stats(stats_client, clean_db):
+    clean_db.set("iso", "800")
+    clean_db.publish(TEST_CHANNEL, "iso")
+
+    assert stats_client.recorder.wait()
+    assert not stats_client.stats.wait(0.3)
+    assert stats_client.stats.calls == []
+
+
+def test_stats_without_on_stats_is_ignored(clean_db):
+    recorder = Recorder()
+
+    RedisClient(db = TEST_DB,
+                channel = TEST_CHANNEL,
+                on_change = recorder,
+                stats_channel = TEST_STATS_CHANNEL)
+
+    clean_db.publish(TEST_STATS_CHANNEL, '{"frameCount": 1}')
+    clean_db.set("fps", "24")
+    clean_db.publish(TEST_CHANNEL, "fps")
+
+    assert recorder.wait()
+    assert recorder.calls == [("fps", "24")]
+
+
+def test_invalid_json_is_logged_and_dropped(stats_client, clean_db, caplog):
+    with caplog.at_level(logging.WARNING):
+        clean_db.publish(TEST_STATS_CHANNEL, "not json {")
+        clean_db.publish(TEST_STATS_CHANNEL, '{"frameCount": 2}')
+
+        assert stats_client.stats.wait()
+
+    assert stats_client.stats.calls == [{"frameCount": 2}]
+    assert any(r.levelno == logging.WARNING for r in caplog.records)
+
+
+@pytest.mark.parametrize("payload", ["[1, 2]", "5", '"x"', "null", "true"])
+def test_non_object_json_is_logged_and_dropped(stats_client, clean_db, caplog, payload):
+    with caplog.at_level(logging.WARNING):
+        clean_db.publish(TEST_STATS_CHANNEL, payload)
+        clean_db.publish(TEST_STATS_CHANNEL, '{"frameCount": 4}')
+
+        assert stats_client.stats.wait()
+
+    assert stats_client.stats.calls == [{"frameCount": 4}]
+    assert any(r.levelno == logging.WARNING for r in caplog.records)
+
+
+def test_listener_survives_invalid_json(stats_client, clean_db):
+    clean_db.publish(TEST_STATS_CHANNEL, "garbage")
+    clean_db.publish(TEST_STATS_CHANNEL, '{"frameCount": 3}')
+
+    assert stats_client.stats.wait()
+    assert stats_client.stats.calls == [{"frameCount": 3}]
+    assert stats_client.listener.is_alive()
+
+
+def test_own_set_does_not_swallow_stats_message(stats_client, clean_db):
+    stats_client.set("frameCount", 1)
+    clean_db.publish(TEST_STATS_CHANNEL, "{}")
+
+    assert stats_client.stats.wait()
+    assert stats_client.stats.calls == [{}]
+
+
+def test_stats_message_does_not_consume_local_update(stats_client, clean_db):
+    stats_client.set("iso", 400)
+    clean_db.publish(TEST_STATS_CHANNEL, '{"iso": 1}')
+
+    assert stats_client.stats.wait()
+    assert not stats_client.recorder.wait(0.5)
+    assert stats_client.recorder.calls == []
+    assert "iso" not in stats_client.local_updates
+
+
+def test_on_stats_exception_is_logged_and_listener_survives(clean_db, caplog):
+    stats = StatsRecorder(fail_first = True)
+
+    c = RedisClient(db = TEST_DB,
+                    channel = TEST_CHANNEL,
+                    stats_channel = TEST_STATS_CHANNEL,
+                    on_stats = stats)
+
+    with caplog.at_level(logging.WARNING):
+        clean_db.publish(TEST_STATS_CHANNEL, '{"frameCount": 1}')
+        assert stats.wait()
+        stats.received.clear()
+
+        clean_db.publish(TEST_STATS_CHANNEL, '{"frameCount": 2}')
+        assert stats.wait()
+
+    assert stats.calls == [{"frameCount": 1}, {"frameCount": 2}]
+    assert c.listener.is_alive()
+    assert any(r.levelno >= logging.WARNING for r in caplog.records)
+
+
+def test_on_change_exception_is_logged_and_listener_survives(clean_db, caplog):
+    calls = []
+    received = threading.Event()
+
+    def on_change(key, value):
+        calls.append(key)
+        received.set()
+
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+
+    stats = StatsRecorder()
+
+    c = RedisClient(db = TEST_DB,
+                    channel = TEST_CHANNEL,
+                    on_change = on_change,
+                    stats_channel = TEST_STATS_CHANNEL,
+                    on_stats = stats)
+
+    with caplog.at_level(logging.WARNING):
+        clean_db.publish(TEST_CHANNEL, "iso")
+        assert received.wait(TIMEOUT)
+        received.clear()
+
+        clean_db.publish(TEST_CHANNEL, "fps")
+        assert received.wait(TIMEOUT)
+
+        clean_db.publish(TEST_STATS_CHANNEL, '{"frameCount": 1}')
+        assert stats.wait()
+
+    assert calls == ["iso", "fps"]
+    assert c.listener.is_alive()
+    assert any(r.levelno >= logging.WARNING for r in caplog.records)

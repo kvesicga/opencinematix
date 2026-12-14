@@ -20,9 +20,21 @@ class RelativeDelta(ABC):
 class TextSurface(ABC):
     """Renders lines of text. A small display.
 
-    The row at index selected is highlighted. None highlights nothing.
+    selected is one row index, None, or a collection of row indexes. Every
+    listed row is highlighted. None highlights nothing.
     """
 
     @abstractmethod
     def show(self, lines, selected = None):
+        ...
+
+
+class TwoState(ABC):
+    """On/off with position. A toggle switch or a held button.
+
+    The callback gets True when the control closes and False when it opens.
+    """
+
+    @abstractmethod
+    def on_state(self, callback):
         ...

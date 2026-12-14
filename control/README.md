@@ -43,11 +43,17 @@ client.get("iso")          # "800", Redis stores everything as text
 | `db` | `0` | database number |
 | `channel` | `cp_controls` | pub/sub channel |
 | `on_change` | `None` | called with key and value on remote changes |
+| `stats_channel` | `cp_stats` | pub/sub channel for frame stats |
+| `on_stats` | `None` | called with the parsed JSON of each stats message |
 
 The listener runs in a daemon thread. Own writes are suppressed, so
 `on_change` only fires for changes made by others. A suppression entry is
 consumed by one message, so the next change to the same key is reported
 normally.
+
+The client also subscribes to `stats_channel`. Each message is parsed as
+JSON and passed to `on_stats`. Invalid JSON is logged and dropped. Echo
+suppression applies to the controls channel only.
 
 Not yet handled: reconnection after a dropped connection, explicit shutdown,
 and type conversion.
@@ -137,6 +143,33 @@ cannot bypass it. If `is_recording` is absent, changes are allowed, which
 matters before the first start.
 
 Booleans are written as `1` and `0`, since Redis rejects Python bool values.
+
+## recorder.py
+
+`Recorder` owns the take. State is `idle`, `photo` or `video`. It sets
+`is_recording` through `CameraState` and tells listeners after each state
+change, outside its lock.
+
+- `start_video()` and `stop_video()` switch `is_recording` and track the
+  running time.
+- `take_photo()` enters `photo` and waits for the next stats message with a
+  positive `framerate`. It notes the time `t0` and the period
+  (`1 / framerate`). Half a period later (`PHOTO_START_PERIODS`) it sets
+  `is_recording` true. It stops the clip at `t0` plus 1.5 periods
+  (`PHOTO_STOP_PERIODS`), so one frame is recorded. Later stats messages
+  are ignored.
+  If no stats message arrives within 1 s (`stats_timeout`), nothing is
+  written, a warning is logged and the state returns to `idle`.
+- If the start write fails, the state returns to `idle` and no stop is
+  scheduled.
+- If the stop write fails, the state becomes `video`, so the next press
+  stops the take.
+- A call that makes no sense in the current state is ignored. If the camera
+  write fails, the error is logged and the state stays.
+- If `is_recording` is already set at startup, the state is `video`.
+
+Feed it with `client.on_stats = recorder.handle_stats`. See
+[ADR 0007](../docs/decisions/0007-record-trigger.md).
 
 ## Tests
 

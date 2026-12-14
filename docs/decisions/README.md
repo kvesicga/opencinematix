@@ -11,11 +11,11 @@ Open decisions carried over from the project plan:
 
 | Id | Question |
 | -- | -------- |
-| D-02 | Driver registration: static registry or `dlopen` plugins |
 | D-06 | Reference sensor for the first working configuration |
 | D-07 | Back-pressure policy when the writer cannot keep up |
 
-Resolved: D-08 in [0001-config-format.md](0001-config-format.md).
+Resolved: D-08 in [0001-config-format.md](0001-config-format.md), D-02 in
+[0006-controls-schema.md](0006-controls-schema.md).
 
 Known gaps in `config/parameters.yaml`:
 
