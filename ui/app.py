@@ -85,10 +85,9 @@ def main(stop = None):
 
     logging.basicConfig(level = logging.INFO)
 
-    if stop is None:
+    install_handlers = stop is None
+    if install_handlers:
         stop = threading.Event()
-        signal.signal(signal.SIGINT, lambda signum, frame: stop.set())
-        signal.signal(signal.SIGTERM, lambda signum, frame: stop.set())
 
     controls = load_controls()
     registry = ParameterRegistry("config/parameters.yaml")
@@ -109,9 +108,9 @@ def main(stop = None):
             rotate = controls["display"].get("rotate", 0),
         )
         stack.callback(guarded, oled.close, "display.close")
-        stack.callback(guarded, oled.clear, "display.clear")
 
         display = AsyncDisplay(oled)
+        stack.callback(guarded, display.clear, "display.clear")
         stack.callback(guarded, display.close, "async_display.close")
         stack.callback(close_inputs)
 
@@ -131,7 +130,17 @@ def main(stop = None):
         encoder.on_delta(app.rotate)
         button.on_trigger(app.press)
         app.start()
-        stop.wait()
+
+        previous = {}
+        try:
+            if install_handlers:
+                for number in (signal.SIGINT, signal.SIGTERM):
+                    previous[number] = signal.getsignal(number)
+                    signal.signal(number, lambda signum, frame: stop.set())
+            stop.wait()
+        finally:
+            for number, handler in previous.items():
+                signal.signal(number, handler)
 
 
 if __name__ == "__main__":
