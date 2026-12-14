@@ -10,7 +10,7 @@ A new device that fits an existing contract needs no new contract.
 | Capability | Semantics | Example |
 | ---------- | --------- | ------- |
 | `DiscreteTrigger` | fires an event | momentary push button |
-| `TwoState` | on/off with position | toggle switch |
+| `TwoState` | on/off with position, reports both edges | toggle switch, held button |
 | `RelativeDelta` | signed increments | rotary encoder |
 | `AbsolutePosition` | normalized 0..1 | potentiometer |
 | `Indicator` | boolean output | tally LED |
@@ -32,7 +32,7 @@ forces changes elsewhere, the abstraction is wrong.
 | Driver | Capability | Wiring |
 | ------ | ---------- | ------ |
 | `rotary_encoder.py` | `RelativeDelta` | EC11 on GPIO 17 and 27 |
-| `push_button.py` | `DiscreteTrigger` | GPIO 22 |
+| `push_button.py` | `DiscreteTrigger`, `TwoState` | menu press on GPIO 22, record trigger on GPIO 5 |
 | `oled_display.py` | `TextSurface` | SH1106 over I2C, bus 1, address 0x3c |
 
 The module carries its own pull-up resistors, so all inputs use
@@ -62,7 +62,18 @@ measurements.
 `rest`, `glitch_ns` and `snap_ns` are parameters. A different encoder needs
 a new capture with `scripts/gpio_probe.py` and may need other values.
 
-The button has no such logic and does need `bounce_time`, currently 50 ms.
+The button has no such logic and does need a bounce time. It comes from
+`debounce_ms`, default 50, and applies to both edges.
+
+## registry.py and bindings.py
+
+`registry.py` maps a driver name to its module, class and capabilities.
+Classes are imported only when a device is built, so a config can be checked
+without hardware libraries. A new driver is one file plus one line there.
+
+`bindings.py` loads `config/controls.yaml` and checks it against the targets
+the app declares. Errors raise `ValueError` with the cause. The format and
+the checks are in [ADR 0006](../../docs/decisions/0006-controls-schema.md).
 
 ## oled_display.py
 
@@ -74,6 +85,8 @@ block ends. Drawing line by line straight to the display would flicker.
 
 Text uses luma's `TINY_FONT` on rows 9 pixels high. The row at `selected`
 is drawn as a filled band with inverted text. `None` draws no band.
+`selected` may also be a collection of rows, and every listed row is
+inverted.
 
 Text is drawn in capitals only, because `TINY_FONT` has no readable lower
 case. The first row starts 2 pixels below the top edge.

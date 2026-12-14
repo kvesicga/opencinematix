@@ -20,7 +20,8 @@ class RelativeDelta(ABC):
 class TextSurface(ABC):
     """Renders lines of text. A small display.
 
-    The row at index selected is highlighted. None highlights nothing.
+    selected is one row index, None, or a collection of row indexes. Every
+    listed row is highlighted. None highlights nothing.
     """
 
     @abstractmethod
