@@ -24,8 +24,8 @@ class MenuController:
 
         return self.edit_menu
 
-    def lines(self):
-        return self._active_menu().lines()
+    def lines(self, capacity = None):
+        return self._active_menu().lines(capacity)
 
     def rotate(self, steps):
         self._active_menu().rotate(steps)
