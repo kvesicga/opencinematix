@@ -336,3 +336,40 @@ def test_failed_draw_with_selected_is_retried(make):
     display.show(["A"], 1)
     assert surface.wait_draws(1)
     assert surface.selected == [1]
+
+
+def test_tuple_selected_is_passed_to_surface_unchanged(make):
+    surface, display = make()
+    display.show(["a", "b", "c"], (0, 2))
+    assert surface.wait_draws(1)
+    assert surface.selected == [(0, 2)]
+    assert isinstance(surface.selected[0], tuple)
+
+
+def test_same_lines_and_tuple_are_not_redrawn(make):
+    surface, display = make()
+    display.show(["a", "b", "c"], (0, 2))
+    assert surface.wait_draws(1)
+    display.show(["a", "b", "c"], (0, 2))
+    assert not surface.wait_draws(2, 0.3)
+    assert surface.attempts == 1
+
+
+def test_same_lines_with_different_tuple_are_redrawn(make):
+    surface, display = make()
+    display.show(["a", "b", "c"], (0, 2))
+    assert surface.wait_draws(1)
+    display.show(["a", "b", "c"], (0, 1))
+    assert surface.wait_draws(2)
+    assert surface.selected == [(0, 2), (0, 1)]
+
+
+def test_tuple_to_int_and_back_is_redrawn(make):
+    surface, display = make()
+    display.show(["a", "b"], (0,))
+    assert surface.wait_draws(1)
+    display.show(["a", "b"], 0)
+    assert surface.wait_draws(2)
+    display.show(["a", "b"], ())
+    assert surface.wait_draws(3)
+    assert surface.selected == [(0,), 0, ()]

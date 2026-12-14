@@ -379,3 +379,122 @@ def test_close_passes_through(driver):
     display = driver.OledDisplay()
     display.close()
     assert display.device.cleanups == 1
+
+
+def band_pixels(width, row, text_box):
+    top = 2 + row * 9
+    return {
+        (x, y)
+        for y in range(top, top + 9)
+        for x in range(width)
+        if not (text_box[0] <= x <= text_box[2] and text_box[1] <= y <= text_box[3])
+    }
+
+
+@pytest.mark.parametrize("rotate", [0, 1, 2, 3])
+def test_tuple_selected_inverts_every_listed_row(driver, rotate):
+    display = driver.OledDisplay(rotate = rotate)
+    display.show(["abc", "def", "ghi"], (0, 2))
+    frame = portrait(display.device.displayed[0], rotate)
+    width = frame.size[0]
+    assert set(lit(frame, band_box(frame, 0))) == band_pixels(width, 0, (1, 4, 12, 8))
+    assert set(lit(frame, band_box(frame, 2))) == band_pixels(width, 2, (1, 22, 12, 26))
+
+
+@pytest.mark.parametrize("rotate", [0, 1, 2, 3])
+def test_tuple_selected_leaves_other_rows_normal(driver, rotate):
+    display = driver.OledDisplay(rotate = rotate)
+    display.show(["abc", "def", "ghi"], (0, 2))
+    frame = portrait(display.device.displayed[0], rotate)
+    assert set(lit(frame, band_box(frame, 1))) == {
+        (x, y) for y in range(13, 18) for x in range(1, 13)
+    }
+    assert frame.crop((0, 0, frame.size[0], 2)).getbbox() is None
+    assert frame.crop((0, 29, frame.size[0], frame.size[1])).getbbox() is None
+
+
+def test_tuple_selected_inverts_text_fill_only_on_listed_rows(driver):
+    display = driver.OledDisplay(rotate = 1)
+    display.show(["a", "b", "c", "d"], (0, 2))
+    assert [c["fill"] for c in driver.text_calls] == [0, 1, 0, 1]
+
+
+def test_tuple_selected_with_adjacent_rows(driver):
+    display = driver.OledDisplay(rotate = 1)
+    display.show(["a", "b", "c"], (0, 1))
+    frame = portrait(display.device.displayed[0], 1)
+    assert [c["fill"] for c in driver.text_calls] == [0, 0, 1]
+    assert frame.getpixel((63, 2)) and frame.getpixel((63, 19))
+    assert frame.getpixel((63, 20)) == 0
+
+
+@pytest.mark.parametrize("container", [tuple, list, set, frozenset])
+def test_selected_accepts_any_collection_of_rows(driver, container):
+    display = driver.OledDisplay(rotate = 1)
+    display.show(["a", "b", "c"], container([0, 2]))
+    assert [c["fill"] for c in driver.text_calls] == [0, 1, 0]
+
+
+def test_single_row_tuple_matches_int(driver):
+    display = driver.OledDisplay(rotate = 1)
+    display.show(["abc", "def", "ghi"], 1)
+    display.show(["abc", "def", "ghi"], (1,))
+    first, second = display.device.displayed
+    assert first.tobytes() == second.tobytes()
+
+
+def test_tuple_order_and_duplicates_do_not_matter(driver):
+    display = driver.OledDisplay(rotate = 1)
+    display.show(["abc", "def", "ghi"], (0, 2))
+    display.show(["abc", "def", "ghi"], (2, 0, 2))
+    first, second = display.device.displayed
+    assert first.tobytes() == second.tobytes()
+
+
+@pytest.mark.parametrize("rotate", [0, 1])
+def test_empty_tuple_inverts_nothing(driver, rotate):
+    display = driver.OledDisplay(rotate = rotate)
+    display.show(["abc", "def"], ())
+    frame = portrait(display.device.displayed[0], rotate)
+    assert [c["fill"] for c in driver.text_calls] == [1, 1]
+    assert frame.crop((14, 0, frame.size[0], frame.size[1])).getbbox() is None
+
+
+def test_empty_tuple_matches_none(driver):
+    display = driver.OledDisplay(rotate = 1)
+    display.show(["abc", "def"], None)
+    display.show(["abc", "def"], ())
+    first, second = display.device.displayed
+    assert first.tobytes() == second.tobytes()
+
+
+def test_tuple_rows_beyond_capacity_are_ignored(driver):
+    display = driver.OledDisplay(rotate = 0)
+    display.show(["abc"] * 20, (0, 6, 99))
+    frame = portrait(display.device.displayed[0], 0)
+    assert [c["fill"] for c in driver.text_calls] == [0] + [1] * 5
+    assert frame.crop((13, 11, 128, 64)).getbbox() is None
+
+
+def test_tuple_rows_beyond_lines_are_ignored(driver):
+    display = driver.OledDisplay(rotate = 1)
+    display.show(["abc", "def"], (1, 5, 99))
+    frame = portrait(display.device.displayed[0], 1)
+    assert [c["fill"] for c in driver.text_calls] == [1, 0]
+    assert frame.crop((0, 20, 64, 128)).getbbox() is None
+
+
+def test_tuple_with_last_visible_row(driver):
+    display = driver.OledDisplay(rotate = 0)
+    display.show(["a"] * 10, (0, 5))
+    frame = portrait(display.device.displayed[0], 0)
+    assert [c["fill"] for c in driver.text_calls] == [0, 1, 1, 1, 1, 0]
+    assert frame.getpixel((127, 2 + 5 * 9 + 8))
+
+
+def test_tuple_selected_is_not_sticky_between_shows(driver):
+    display = driver.OledDisplay(rotate = 1)
+    display.show(["abc", "def"], (0, 1))
+    display.show(["abc", "def"])
+    frame = portrait(display.device.displayed[1], 1)
+    assert frame.crop((14, 0, 64, 128)).getbbox() is None
