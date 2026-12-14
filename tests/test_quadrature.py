@@ -263,6 +263,53 @@ def test_custom_rest_ambiguous_uses_timing():
     assert feed(QuadratureDecoder(rest=(1, 1)), slow)[-1] == -1
 
 
+def mirror_ambiguous(final_gap_ms, start_ms=0.0):
+    return [
+        (1, 1, start_ms),
+        (1, 0, start_ms + 10),
+        (1, 1, start_ms + 20),
+        (0, 1, start_ms + 20 + final_gap_ms),
+    ]
+
+
+@pytest.mark.parametrize("final_gap_ms", [0.5, 20.0])
+def test_mirror_shape_is_not_decided_by_timing(final_gap_ms):
+    assert feed(QuadratureDecoder(), mirror_ambiguous(final_gap_ms)) == [0, 0, 0, 0]
+
+
+@pytest.mark.parametrize("final_gap_ms", [0.5, 20.0])
+def test_custom_rest_mirror_shape_is_not_decided_by_timing(final_gap_ms):
+    events = timed([(1, 0), (0, 0), (1, 0)]) + [(1, 1, 20 + final_gap_ms)]
+
+    assert feed(QuadratureDecoder(rest=(1, 1)), events) == [0, 0, 0, 0]
+
+
+def test_half_turn_backing_off_is_indistinguishable_from_counter_clockwise_detent():
+    events = [(0, 0, 0.0), (1, 0, 10.0), (0, 0, 20.0), (0, 1, 40.0)]
+
+    assert feed(QuadratureDecoder(), events)[-1] == -1
+
+
+def padded_clockwise(back_and_forths):
+    cycle = [(0, 1), (0, 0), (1, 0), (1, 1)]
+    positions = [1, 2] * back_and_forths + [3, 4]
+    return timed([cycle[p % 4] for p in positions])
+
+
+def test_excursion_of_exactly_max_states_still_decodes():
+    events = padded_clockwise((MAX_EXCURSION - 2) // 2)
+
+    assert len(events) == MAX_EXCURSION
+    assert feed(QuadratureDecoder(), events)[-1] == 1
+
+
+def test_excursion_longer_than_max_states_is_discarded():
+    events = padded_clockwise((MAX_EXCURSION - 2) // 2 + 1)
+
+    assert len(events) == MAX_EXCURSION + 2
+    assert feed(QuadratureDecoder(), events) == [0] * len(events)
+
+
 def test_custom_snap_ns_raises_threshold():
     decoder = QuadratureDecoder(snap_ns=ns(20.0))
 
