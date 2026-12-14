@@ -33,8 +33,9 @@ class RotaryEncoder(RelativeDelta):
         self.state[gpio] = level
         step = self.decoder.update(self.state[self.pin_a], self.state[self.pin_b], tick)
 
-        if step and self.callback:
-            self.callback(step)
+        callback = self.callback
+        if step and callback:
+            callback(step)
 
     def on_delta(self, callback):
         self.callback = callback
