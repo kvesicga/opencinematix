@@ -76,6 +76,7 @@ A test checks that the declared capabilities match the class.
 `ValueError` names the problem:
 
 - duplicate device id, unknown driver, `config` not a mapping
+- binding whose `from` or `to` is missing or not a string
 - binding from an unknown device, to an unknown target
 - a device whose driver lacks the capability the target needs
 - a target bound twice, or a required target left unbound

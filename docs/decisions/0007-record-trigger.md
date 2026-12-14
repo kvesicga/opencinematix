@@ -59,8 +59,11 @@ through `TwoState.on_state` and calls the recorder. It knows no GPIO.
   while the button is still down. The release that follows does nothing.
 - Video running, press: stop on the press edge. The release does nothing.
 - Photo running: presses are ignored.
+- A press while the trigger still counts the button as down starts a new
+  gesture. A lost release edge cannot block the trigger.
 
-`hold_ms` comes from the binding (ADR 0006), default 500. The timer is
+`hold_ms` comes from the binding (ADR 0006), default 500. It must be a
+positive integer, otherwise `RecordTrigger` raises `ValueError` at startup. The timer is
 injected, so tests need no sleeps. Bounce is handled in the driver by the
 bounce time on both edges.
 
@@ -75,7 +78,9 @@ the button. State is `idle`, `photo` or `video`.
 - `take_photo()` notes the last `frameCount` seen as the baseline and sets
   `is_recording` true. The first stats message with `frameCount >= 1` and
   a value different from the baseline ends the photo. If none arrives
-  within 2 s, the photo ends anyway and a warning is logged.
+  within 2 s, the photo ends anyway and a warning is logged. If that stop
+  fails, the state becomes `video`. The status row then shows the take that
+  is still running, and the next press stops it.
 - Each call is ignored in a state where it makes no sense.
 - If `CameraState.set` raises, the error is logged and the state does not
   change.
@@ -85,7 +90,7 @@ the button. State is `idle`, `photo` or `video`.
 
 `RedisClient` subscribes to a second channel, `stats_channel`, default
 `cp_stats`. Each message is parsed as JSON and passed to `on_stats`.
-Invalid JSON is logged and dropped. Echo suppression applies to the
+Invalid JSON and JSON that is not an object are logged and dropped. Echo suppression applies to the
 controls channel only.
 
 ### Display
@@ -114,6 +119,10 @@ gesture or the display.
 The baseline rule assumes cinepi-raw either keeps the old index or resets
 it to 0 when a clip starts. A photo directly after another photo may get a
 second frame. This needs a check on the hardware.
+
+`Recorder` holds its lock while it writes to Redis. A stalled Redis
+therefore also stalls redraws of the status row. Redis is local, so this
+is accepted for now.
 
 Video starts 500 ms after the press. The hold time is one config value.
 
