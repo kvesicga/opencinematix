@@ -13,6 +13,7 @@ class FakeSurface:
 
     def __init__(self, block_first = False, fail_first = None, fail_lines = None):
         self.drawn = []
+        self.selected = []
         self.actions = []
         self.fail_lines = fail_lines
         self.attempts = 0
@@ -27,7 +28,7 @@ class FakeSurface:
         if not block_first:
             self.gate.set()
 
-    def show(self, lines):
+    def show(self, lines, selected = None):
         with self.cond:
             self.attempts += 1
             attempt = self.attempts
@@ -41,6 +42,7 @@ class FakeSurface:
             raise OSError("i2c")
         with self.cond:
             self.drawn.append(list(lines))
+            self.selected.append(selected)
             self.actions.append(("show", list(lines)))
             self.cond.notify_all()
 
@@ -260,3 +262,77 @@ def test_clear_drops_pending_frame(make):
     assert not surface.wait_draws(2, 0.3)
     assert ["B"] not in surface.drawn
     assert surface.actions[-1] == ("clear",)
+
+
+def test_selected_is_passed_to_surface(make):
+    surface, display = make()
+    display.show(["a", "b"], 1)
+    assert surface.wait_draws(1)
+    assert surface.drawn == [["a", "b"]]
+    assert surface.selected == [1]
+
+
+def test_selected_defaults_to_none(make):
+    surface, display = make()
+    display.show(["a"])
+    assert surface.wait_draws(1)
+    assert surface.selected == [None]
+
+
+def test_same_lines_with_different_selected_are_redrawn(make):
+    surface, display = make()
+    display.show(["a", "b"], 0)
+    assert surface.wait_draws(1)
+    display.show(["a", "b"], 1)
+    assert surface.wait_draws(2)
+    assert surface.selected == [0, 1]
+
+
+def test_selected_changing_to_none_is_redrawn(make):
+    surface, display = make()
+    display.show(["a"], 0)
+    assert surface.wait_draws(1)
+    display.show(["a"], None)
+    assert surface.wait_draws(2)
+    assert surface.selected == [0, None]
+
+
+def test_same_lines_and_selected_are_not_redrawn(make):
+    surface, display = make()
+    display.show(["a", "b"], 1)
+    assert surface.wait_draws(1)
+    display.show(["a", "b"], 1)
+    assert not surface.wait_draws(2, 0.3)
+    assert surface.attempts == 1
+
+
+def test_coalescing_keeps_latest_selected(make):
+    surface, display = make(block_first = True)
+    display.show(["A"], 0)
+    assert surface.started.wait(TIMEOUT)
+    display.show(["A"], 1)
+    display.show(["A"], 2)
+    surface.gate.set()
+    assert surface.wait_draws(2)
+    display.close()
+    assert surface.drawn == [["A"], ["A"]]
+    assert surface.selected == [0, 2]
+
+
+def test_selected_only_change_after_blocked_draw_is_drawn(make):
+    surface, display = make(block_first = True)
+    display.show(["A"], 0)
+    assert surface.started.wait(TIMEOUT)
+    display.show(["A"], 1)
+    surface.gate.set()
+    assert surface.wait_draws(2)
+    assert surface.selected == [0, 1]
+
+
+def test_failed_draw_with_selected_is_retried(make):
+    surface, display = make(fail_first = OSError("i2c"))
+    display.show(["A"], 1)
+    assert surface.wait_attempts(1)
+    display.show(["A"], 1)
+    assert surface.wait_draws(1)
+    assert surface.selected == [1]

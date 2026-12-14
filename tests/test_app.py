@@ -14,14 +14,15 @@ CONFIG = "config/controls.yaml"
 
 
 class FakeController:
-    def __init__(self, lines = None, error = None):
+    def __init__(self, lines = None, error = None, selected = 1):
         self.calls = []
         self.output = lines or ["a", "b"]
+        self.selected = selected
         self.error = error
 
-    def lines(self, capacity):
-        self.calls.append(("lines", capacity))
-        return self.output
+    def view(self, capacity):
+        self.calls.append(("view", capacity))
+        return self.output, self.selected
 
     def rotate(self, steps):
         self.calls.append(("rotate", steps))
@@ -39,9 +40,11 @@ class FakeDisplay:
 
     def __init__(self):
         self.shown = []
+        self.selections = []
 
-    def show(self, lines):
+    def show(self, lines, selected = None):
         self.shown.append(lines)
+        self.selections.append(selected)
 
 
 @pytest.fixture
@@ -157,8 +160,37 @@ def test_load_controls_missing_section(app_module, tmp_path, section):
 def test_start_renders_once(app, controller, display):
     app.start()
 
-    assert controller.calls == [("lines", 5)]
+    assert controller.calls == [("view", 5)]
     assert display.shown == [["a", "b"]]
+
+
+def test_render_passes_selected_to_display(app, display):
+    app.start()
+
+    assert display.selections == [1]
+
+
+def test_render_passes_none_selected(app_module, display):
+    controller = FakeController(selected = None)
+    app_module.MenuApp(controller, display).render()
+
+    assert display.shown == [["a", "b"]]
+    assert display.selections == [None]
+
+
+def test_render_passes_selected_zero(app_module, display):
+    controller = FakeController(selected = 0)
+    app_module.MenuApp(controller, display).render()
+
+    assert display.selections == [0]
+
+
+def test_render_follows_controller_view(app_module, display):
+    controller = FakeController(lines = ["x", "y", "z"], selected = 2)
+    app_module.MenuApp(controller, display).render()
+
+    assert display.shown == [["x", "y", "z"]]
+    assert display.selections == [2]
 
 
 def test_render_uses_display_capacity(app_module, controller):
@@ -166,14 +198,14 @@ def test_render_uses_display_capacity(app_module, controller):
     display.capacity = 3
     app_module.MenuApp(controller, display).render()
 
-    assert controller.calls == [("lines", 3)]
+    assert controller.calls == [("view", 3)]
     assert display.shown == [["a", "b"]]
 
 
 def test_rotate_applies_then_renders(app, controller, display):
     app.rotate(2)
 
-    assert controller.calls == [("rotate", 2), ("lines", 5)]
+    assert controller.calls == [("rotate", 2), ("view", 5)]
     assert display.shown == [["a", "b"]]
 
 
@@ -186,7 +218,7 @@ def test_rotate_negative_steps(app, controller):
 def test_press_applies_then_renders(app, controller, display):
     app.press()
 
-    assert controller.calls == [("press",), ("lines", 5)]
+    assert controller.calls == [("press",), ("view", 5)]
     assert display.shown == [["a", "b"]]
 
 
@@ -316,12 +348,12 @@ class FlakyDisplay(FakeDisplay):
         self.failures = failures
         self.attempts = 0
 
-    def show(self, lines):
+    def show(self, lines, selected = None):
         self.attempts += 1
         if self.failures > 0:
             self.failures -= 1
             raise self.error
-        super().show(lines)
+        super().show(lines, selected)
 
 
 def error_records(caplog):
@@ -410,7 +442,7 @@ def test_close_after_activity_stops_further_rendering(app, controller, display):
     app.close()
     app.rotate(1)
 
-    assert controller.calls == [("rotate", 1), ("lines", 5)]
+    assert controller.calls == [("rotate", 1), ("view", 5)]
     assert len(display.shown) == 1
 
 
@@ -459,6 +491,7 @@ class Hardware:
         self.callbacks = {}
         self.show_hook = None
         self.drawn = []
+        self.selected = []
         self.drawing = False
         self.clear_while_drawing = False
         self.display_kwargs = None
@@ -501,8 +534,8 @@ def hw(monkeypatch):
         def __init__(self, *args, **kwargs):
             hw.log.append("controller")
 
-        def lines(self, capacity):
-            return [f"x{hw.rotations}"]
+        def view(self, capacity):
+            return [f"x{hw.rotations}"], 0
 
         def rotate(self, steps):
             hw.log.append("controller.rotate")
@@ -521,9 +554,10 @@ def hw(monkeypatch):
             if error:
                 raise error
 
-        def show(self, lines):
+        def show(self, lines, selected = None):
             hw.log.append("display.show")
             hw.drawn.append(lines)
+            hw.selected.append(selected)
             hw.drawing = True
             try:
                 if hw.show_hook:
@@ -622,6 +656,7 @@ def test_main_renders_once_at_startup(app_module, hw):
 
     assert hw.log.count("display.show") == 1
     assert hw.drawn == [["x0"]]
+    assert hw.selected == [0]
     assert hw.log.index("display.show") > hw.log.index("button.new")
 
 
