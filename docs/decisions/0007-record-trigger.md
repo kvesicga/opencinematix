@@ -34,10 +34,16 @@ The user chose short and long press.
 How to end a photo:
 
 - **After a fixed time.** Simple. The number of frames is not guaranteed.
-- **On the first new frame in `cp_stats`.** One or two frames per photo.
-  Needs the stats channel in the client.
+- **On the first new frame in `cp_stats`.** Needs the stats channel in
+  the client.
+- **A time computed from the frame rate, aligned to a frame.** Start right
+  after a frame, stop one and a half frame periods later.
 
-The user chose the first new frame.
+The first new frame was chosen first. On the hardware it gave two or three
+DNGs per photo. `frameCount` starts at 0 for the first frame of a clip and
+is not reset before it, so the rule waited for the second frame. The user
+had used a time from the frame rate before and found it reliable, so the
+photo now uses the aligned time.
 
 How to show a take on the OLED:
 
@@ -75,12 +81,22 @@ the button. State is `idle`, `photo` or `video`.
 - `start_video()` sets `is_recording` true through `CameraState` and notes
   the start time from an injected clock.
 - `stop_video()` sets it false.
-- `take_photo()` notes the last `frameCount` seen as the baseline and sets
-  `is_recording` true. The first stats message with `frameCount >= 1` and
-  a value different from the baseline ends the photo. If none arrives
-  within 2 s, the photo ends anyway and a warning is logged. If that stop
-  fails, the state becomes `video`. The status row then shows the take that
-  is still running, and the next press stops it.
+- `take_photo()` enters `photo` and waits for the next stats message.
+  That message marks a frame that has just been processed. cinepi-raw
+  checks `is_recording` once per frame, right after it publishes the
+  stats, so a start written now takes effect on the next frame. The
+  recorder sets `is_recording` true and arms a timer for 1.5 frame periods.
+  The stop then lands between the first and the second recorded frame,
+  with half a period of margin on both sides.
+- The frame period is `1 / framerate` from that stats message, the rate
+  the sensor actually runs at. Shutter angle does not enter it: at any
+  angle up to 360 degrees the exposure fits inside one frame period.
+- When the timer fires, `is_recording` is set false and the state returns
+  to `idle`. If that stop fails, the state becomes `video`. The status row
+  then shows the take that is still running, and the next press stops it.
+- If no stats message arrives within 1 s, nothing is written, a warning is
+  logged and the state returns to `idle`. The camera is not running.
+- A stats message without a positive `framerate` is skipped.
 - Each call is ignored in a state where it makes no sense.
 - If `CameraState.set` raises, the error is logged and the state does not
   change.
@@ -90,8 +106,8 @@ the button. State is `idle`, `photo` or `video`.
 
 `RedisClient` subscribes to a second channel, `stats_channel`, default
 `cp_stats`. Each message is parsed as JSON and passed to `on_stats`.
-Invalid JSON and JSON that is not an object are logged and dropped. Echo suppression applies to the
-controls channel only.
+Invalid JSON and JSON that is not an object are logged and dropped. Echo
+suppression applies to the controls channel only.
 
 ### Display
 
@@ -112,13 +128,13 @@ redraws at once.
 
 ## Consequences
 
-A photo is a clip folder with one or two DNGs, next to the video clips. A
+A photo is a clip folder with one DNG, next to the video clips. A
 real still command in cinepi-raw would replace this without touching the
 gesture or the display.
 
-The baseline rule assumes cinepi-raw either keeps the old index or resets
-it to 0 when a clip starts. A photo directly after another photo may get a
-second frame. This needs a check on the hardware.
+A photo should give exactly one DNG. Timing jitter beyond half a frame
+period, about 8 ms at 60 fps, can give two. This needs a check on the
+hardware at the lowest and the highest frame rate.
 
 `Recorder` holds its lock while it writes to Redis. A stalled Redis
 therefore also stalls redraws of the status row. Redis is local, so this
