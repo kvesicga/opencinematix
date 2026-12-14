@@ -63,18 +63,21 @@ class QuadratureDecoder:
         entries = self._drop_glitches()
         previous = self.rest
         total = 0
-        peak = 0
 
         for _, state in entries:
             total += _direction(previous, state)
             previous = state
-            if abs(total) > abs(peak):
-                peak = total
 
         if abs(total) >= 4:
             return 1 if total > 0 else -1
 
-        if total == 0 and abs(peak) == 2 and len(entries) == 4:
+        if [state for _, state in entries] == self._ambiguous_shape():
             return 1 if entries[-1][0] - entries[-2][0] < self.snap_ns else -1
 
         return 0
+
+    def _ambiguous_shape(self):
+        start = CYCLE.index(self.rest)
+        neighbour = CYCLE[(start + 1) % 4]
+        opposite = CYCLE[(start + 2) % 4]
+        return [neighbour, opposite, neighbour, self.rest]
