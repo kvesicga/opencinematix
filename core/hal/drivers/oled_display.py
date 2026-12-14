@@ -9,8 +9,8 @@ LINE_HEIGHT = 12
 
 
 class OledDisplay(TextSurface):
-    def __init__(self, address = 0x3c, port = 1, line_height = LINE_HEIGHT):
-        self.device = sh1106(i2c(port = port, address = address))
+    def __init__(self, address = 0x3c, port = 1, line_height = LINE_HEIGHT, rotate = 0):
+        self.device = sh1106(i2c(port = port, address = address), rotate = rotate)
         self.line_height = line_height
 
     @property
