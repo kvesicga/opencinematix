@@ -15,8 +15,15 @@ python3 -m pytest
 Run it from the repo root. One file:
 `python3 -m pytest tests/test_recorder.py -v`.
 
-The tests of `RedisClient` and `CameraState` need a Redis server on
-`127.0.0.1:6379`. They use database 15 and flush it. Pub/sub channels are
-global, so they also use their own channel names.
+The tests of `RedisClient` and `CameraState` need the `redis-server` binary,
+not a running service. They are skipped if it is missing. Each session starts
+a private server on `127.0.0.1` and a free port, without persistence, and
+stops it at the end. Each test uses unique channel names and closes its
+clients, so parallel runs and a running app do not interfere. See
+[ADR 0008](../docs/decisions/0008-private-test-redis.md).
+
+`conftest.py` provides the fixtures: `redis_server` (session), `redis_db`
+(flushed connection), `channels` (unique channel names) and `make_client`
+(client factory that closes every client at teardown).
 
 `tests/data/` holds recorded EC11 turns for `test_quadrature.py`.

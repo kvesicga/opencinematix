@@ -55,8 +55,13 @@ The client also subscribes to `stats_channel`. Each message is parsed as
 JSON and passed to `on_stats`. Invalid JSON is logged and dropped. Echo
 suppression applies to the controls channel only.
 
-Not yet handled: reconnection after a dropped connection, explicit shutdown,
-and type conversion.
+`close()` stops the listener thread, unsubscribes both channels and closes
+the pubsub and the connection. It is idempotent and safe to call from a
+callback. The listener polls with a 0.1 s timeout, so shutdown takes at most
+about that long.
+
+Not yet handled: reconnection after a dropped connection, and type
+conversion.
 
 ## camera_state.py
 
@@ -114,7 +119,8 @@ menu = CameraState(registry, RedisClient(), on_change = on_change)
 
 `CameraState` inserts itself between the client and the caller, translating
 the key back to a name and converting the value. Keys that are not in the
-configuration, such as `frameCount`, are dropped.
+configuration, such as `frameCount`, are dropped. A change whose value is
+`None`, meaning the key was deleted, is ignored too.
 
 Echo suppression still happens in the client, so a client is never told about
 its own writes.
@@ -176,10 +182,10 @@ Feed it with `client.on_stats = recorder.handle_stats`. See
 
 ## Tests
 
-`test_redis_client.py` and `test_camera_state.py` run against a real
-Redis server on database 15 and a separate channel, so they never touch
-live camera state. Pub/sub channels are global in Redis, which is why the
-channel is overridden rather than relying on the database number alone.
+`test_redis_client.py` and `test_camera_state.py` run against a private
+`redis-server` that the test session starts on a free port. No test touches
+the system Redis on 6379. Each test uses its own channel names and closes
+its clients. See [ADR 0008](../docs/decisions/0008-private-test-redis.md).
 `test_recorder.py` needs no Redis.
 
 ```bash

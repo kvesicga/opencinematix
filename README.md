@@ -175,7 +175,8 @@ Tests:
 python3 -m pytest
 ```
 
-The Redis tests need a local Redis server and use database 15.
+The Redis tests need the `redis-server` binary. They start a private server
+and do not touch a running Redis.
 
 ## Running cinepi-raw
 
