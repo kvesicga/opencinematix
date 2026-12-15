@@ -727,6 +727,8 @@ class Hardware:
         self.rec_state = "idle"
         self.rec_elapsed = 0
         self.recorder = None
+        self.restorer = None
+        self.restorer_args = None
         self.client = None
         self.trigger = None
         self.device_kwargs = {}
@@ -764,6 +766,12 @@ def hw(monkeypatch):
             hw.client = self
             self.on_stats = None
 
+        def close(self):
+            hw.log.append("client.close")
+            error = hw.fail.get("client.close")
+            if error:
+                raise error
+
     class Camera:
         def __init__(self, *args, **kwargs):
             hw.log.append("camera")
@@ -787,6 +795,21 @@ def hw(monkeypatch):
 
         def handle_stats(self, data):
             hw.log.append("recorder.stats")
+            error = hw.fail.get("recorder.stats")
+            if error:
+                raise error
+
+    class Restorer:
+        def __init__(self, camera, parameters, *args, **kwargs):
+            hw.log.append("restorer")
+            hw.restorer = self
+            hw.restorer_args = (camera, parameters)
+
+        def handle_stats(self, data):
+            hw.log.append("restorer.stats")
+            error = hw.fail.get("restorer.stats")
+            if error:
+                raise error
 
     class RecordTrigger:
         def __init__(self, recorder, hold_ms = 500, **kwargs):
@@ -891,6 +914,7 @@ def hw(monkeypatch):
         "control.camera_state": ("CameraState", Camera),
         "control.recorder": ("Recorder", Recorder),
         "control.redis_client": ("RedisClient", Client),
+        "control.restorer": ("Restorer", Restorer),
         "core.hal.drivers.oled_display": ("OledDisplay", Display),
         "core.hal.drivers.push_button": ("PushButton", Button),
         "core.hal.drivers.rotary_encoder": ("RotaryEncoder", Encoder),
@@ -1072,7 +1096,55 @@ def test_main_builds_recorder_and_hooks_stats(app_module, hw):
 
     assert hw.log.index("client") < hw.log.index("camera") < hw.log.index("recorder")
     assert hw.recorder.camera is not None
-    assert hw.client.on_stats == hw.recorder.handle_stats
+    assert callable(hw.client.on_stats)
+
+
+def test_main_builds_restorer_with_camera_and_parameters(app_module, hw):
+    app_module.main(stopped())
+
+    assert hw.restorer is not None
+    camera, parameters = hw.restorer_args
+    assert camera is hw.recorder.camera
+    assert parameters is not None
+    assert hw.log.index("recorder") < hw.log.index("restorer")
+
+
+def test_main_stats_go_to_recorder_then_restorer(app_module, hw):
+    app_module.main(stopped())
+
+    hw.client.on_stats({"frameCount": 1})
+
+    assert hw.log[-2:] == ["recorder.stats", "restorer.stats"]
+
+
+def test_main_stats_reach_restorer_when_recorder_raises(app_module, hw, caplog):
+    app_module.main(stopped())
+    hw.fail["recorder.stats"] = RuntimeError("recorder broke")
+
+    with caplog.at_level(logging.ERROR):
+        hw.client.on_stats({"frameCount": 1})
+
+    assert hw.log[-2:] == ["recorder.stats", "restorer.stats"]
+    assert any(r.levelno >= logging.ERROR for r in caplog.records)
+
+
+def test_main_stats_reach_recorder_when_restorer_raises(app_module, hw, caplog):
+    app_module.main(stopped())
+    hw.fail["restorer.stats"] = RuntimeError("restorer broke")
+
+    with caplog.at_level(logging.ERROR):
+        hw.client.on_stats({"frameCount": 1})
+
+    assert hw.log[-2:] == ["recorder.stats", "restorer.stats"]
+    assert any(r.levelno >= logging.ERROR for r in caplog.records)
+
+
+def test_main_closes_client_last(app_module, hw):
+    app_module.main(stopped())
+
+    assert hw.log.count("client.close") == 1
+    assert hw.log[-1] == "client.close"
+    assert hw.log.index("display.close") < hw.log.index("client.close")
 
 
 def test_main_registers_app_with_recorder(app_module, hw):
@@ -1147,7 +1219,7 @@ def test_main_without_trigger_binding(app_module, hw, tmp_path):
     assert f"{REC_BUTTON}.new" not in hw.log
     assert "state" not in hw.callbacks
     assert hw.log.count("display.show") == 1
-    assert hw.log[-2:] == ["display.clear", "display.close"]
+    assert hw.log[-3:] == ["display.clear", "display.close", "client.close"]
 
 
 def test_main_without_trigger_still_has_recorder_status(app_module, hw, tmp_path):
@@ -1239,7 +1311,7 @@ def test_main_cleanup_order(app_module, hw, monkeypatch):
     tail = hw.log[start + 1:]
     assert tail[:2] == ["app.close", "trigger.close"]
     assert sorted(tail[2:5]) == sorted(INPUT_CLOSES)
-    assert tail[5:] == ["display.clear", "display.close"]
+    assert tail[5:] == ["display.clear", "display.close", "client.close"]
 
 
 def test_main_clears_through_async_display(app_module, hw, monkeypatch):
@@ -1256,7 +1328,7 @@ def test_main_clears_through_async_display(app_module, hw, monkeypatch):
     app_module.main(stop_on_show(hw))
 
     assert len(calls) == 1
-    assert hw.log[-2:] == ["display.clear", "display.close"]
+    assert hw.log[-3:] == ["display.clear", "display.close", "client.close"]
 
 
 def test_main_no_show_after_clear(app_module, hw):
@@ -1278,7 +1350,7 @@ def test_main_waits_for_drawing_before_clear(app_module, hw):
 
     assert hw.clear_while_drawing is False
     assert hw.log.count("display.show") == 1
-    assert hw.log[-2:] == ["display.clear", "display.close"]
+    assert hw.log[-3:] == ["display.clear", "display.close", "client.close"]
 
 
 def test_main_leaves_no_worker_thread(app_module, hw):
@@ -1340,6 +1412,7 @@ def test_main_callbacks_work_before_close(app_module, hw):
         "trigger.close",
         "display.clear",
         "display.close",
+        "client.close",
     ],
 )
 def test_main_cleanup_continues_after_close_error(app_module, hw, failing, caplog):
@@ -1348,7 +1421,7 @@ def test_main_cleanup_continues_after_close_error(app_module, hw, failing, caplo
     with caplog.at_level(logging.ERROR):
         app_module.main(stopped())
 
-    for name in INPUT_CLOSES + ["trigger.close", "display.clear", "display.close"]:
+    for name in INPUT_CLOSES + ["trigger.close", "display.clear", "display.close", "client.close"]:
         assert name in hw.log
     assert any(r.levelno >= logging.ERROR for r in caplog.records)
 
@@ -1428,7 +1501,7 @@ def test_main_default_stop_is_set_by_signal(app_module, hw, monkeypatch, signum)
 
     assert not thread.is_alive()
     assert errors == []
-    assert hw.log[-1] == "display.close"
+    assert hw.log[-1] == "client.close"
 
 
 class FakeSignals:

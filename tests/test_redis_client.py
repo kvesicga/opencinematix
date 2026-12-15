@@ -1,5 +1,6 @@
 import logging
 import threading
+import time
 
 import pytest
 
@@ -386,3 +387,43 @@ def test_client_uses_private_server(redis_server, make_client):
     assert redis_server.port != 6379
     assert c.r.connection_pool.connection_kwargs["port"] == redis_server.port
     assert c.r.connection_pool.connection_kwargs["host"] == redis_server.host
+
+
+def test_close_gives_up_on_stuck_listener_and_warns(redis_db, make_client, channels, monkeypatch, caplog):
+    monkeypatch.setattr("control.redis_client.JOIN_TIMEOUT", 0.2)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def block(key, value):
+        entered.set()
+        release.wait(TIMEOUT * 5)
+
+    c = make_client(on_change = block)
+    redis_db.set("iso", "800")
+    redis_db.publish(channels.controls, "iso")
+    assert entered.wait(TIMEOUT)
+
+    try:
+        with caplog.at_level(logging.WARNING):
+            start = time.monotonic()
+            c.close()
+            elapsed = time.monotonic() - start
+
+        assert elapsed < 1.0
+        assert c.listener.is_alive()
+        assert any(r.levelno == logging.WARNING for r in caplog.records)
+    finally:
+        release.set()
+        c.listener.join(TIMEOUT)
+
+    assert not c.listener.is_alive()
+
+
+def test_close_does_not_warn_when_listener_stops(make_client, caplog):
+    c = make_client()
+
+    with caplog.at_level(logging.WARNING):
+        c.close()
+
+    assert not c.listener.is_alive()
+    assert not any(r.levelno >= logging.WARNING for r in caplog.records)
