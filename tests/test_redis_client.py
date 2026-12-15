@@ -1,5 +1,6 @@
 import logging
 import threading
+import uuid
 
 import pytest
 import redis
@@ -327,3 +328,96 @@ def test_on_change_exception_is_logged_and_listener_survives(clean_db, caplog):
     assert calls == ["iso", "fps"]
     assert c.listener.is_alive()
     assert any(r.levelno >= logging.WARNING for r in caplog.records)
+
+
+@pytest.fixture
+def closable_client(clean_db):
+    suffix = uuid.uuid4().hex
+    recorder = Recorder()
+    stats = StatsRecorder()
+
+    c = RedisClient(db = TEST_DB,
+                    channel = f"{TEST_CHANNEL}_{suffix}",
+                    on_change = recorder,
+                    stats_channel = f"{TEST_STATS_CHANNEL}_{suffix}",
+                    on_stats = stats)
+    c.recorder = recorder
+    c.stats = stats
+
+    yield c
+
+    c.close()
+
+
+def test_close_stops_listener_thread(closable_client):
+    closable_client.close()
+    closable_client.listener.join(1.0)
+
+    assert not closable_client.listener.is_alive()
+
+
+def test_close_stops_control_callbacks(closable_client, clean_db):
+    closable_client.close()
+
+    clean_db.set("iso", "800")
+    clean_db.publish(closable_client.channel, "iso")
+
+    assert not closable_client.recorder.wait(0.5)
+    assert closable_client.recorder.calls == []
+
+
+def test_close_stops_stats_callbacks(closable_client, clean_db):
+    closable_client.close()
+
+    clean_db.publish(closable_client.stats_channel, '{"frameCount": 1}')
+
+    assert not closable_client.stats.wait(0.5)
+    assert closable_client.stats.calls == []
+
+
+def test_close_unsubscribes_both_channels(closable_client, clean_db):
+    channels = [closable_client.channel, closable_client.stats_channel]
+
+    for channel in channels:
+        assert clean_db.pubsub_numsub(channel) == [(channel, 1)]
+
+    closable_client.close()
+
+    for channel in channels:
+        assert clean_db.pubsub_numsub(channel) == [(channel, 0)]
+
+
+def test_close_twice_does_nothing(closable_client):
+    closable_client.close()
+    closable_client.close()
+
+    assert not closable_client.listener.is_alive()
+
+
+def test_close_from_callback_ends_listener(clean_db):
+    suffix = uuid.uuid4().hex
+    holder = []
+    done = threading.Event()
+
+    def on_change(key, value):
+        holder[0].close()
+        done.set()
+
+    c = RedisClient(db = TEST_DB,
+                    channel = f"{TEST_CHANNEL}_{suffix}",
+                    on_change = on_change,
+                    stats_channel = f"{TEST_STATS_CHANNEL}_{suffix}")
+    holder.append(c)
+
+    try:
+        clean_db.set("iso", "800")
+        clean_db.publish(c.channel, "iso")
+
+        assert done.wait(TIMEOUT)
+
+        c.listener.join(1.0)
+
+        assert not c.listener.is_alive()
+        assert clean_db.pubsub_numsub(c.channel) == [(c.channel, 0)]
+    finally:
+        c.close()
