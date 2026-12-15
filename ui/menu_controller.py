@@ -74,6 +74,9 @@ class MenuController:
         elif definition["type"] == "enum":
             self.edit_values = list(definition["values"].keys())
             labels = [str(definition["values"][v]) for v in self.edit_values]
+        elif definition["type"] == "white_balance":
+            self.edit_values = list(definition["values"])
+            labels = ["AUTO" if v == "auto" else f"{v}K" for v in self.edit_values]
         else:
             self.edit_values = definition["values"]
             labels = [str(v) for v in self.edit_values]

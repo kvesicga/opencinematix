@@ -43,6 +43,9 @@ class ParameterRegistry:
 
         if definition["type"] == "bool":
             return isinstance(value, bool)
+
+        if definition["type"] == "white_balance":
+            return not isinstance(value, bool) and value in definition["values"]
         
         else:
             return value in definition["values"]
@@ -58,6 +61,11 @@ class ParameterRegistry:
             if value == "1":
                 return True
             return False
+
+        if definition["type"] == "white_balance":
+            if value == "auto":
+                return "auto"
+            return int(value)
 
         if definition["type"] == "int" or definition["type"] == "enum":
             return int(value)
