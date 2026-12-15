@@ -93,23 +93,44 @@ def test_edit_lists_values_of_selected_parameter(controller):
     assert controller.view() == (["100", "200", "400", "800", "1600", "3200"], 0)
 
 
-def test_edit_shows_enum_names_not_numbers(controller):
+def test_edit_lists_white_balance_labels(controller):
+    controller.rotate(3)
+    controller.press()
+
+    assert controller.view() == (
+        ["AUTO", "2800K", "3200K", "4300K", "5000K", "5600K", "6500K", "7500K"],
+        0,
+    )
+
+
+def test_edit_white_balance_starts_on_auto_by_default(controller):
     controller.rotate(3)
     controller.press()
     lines, selected = controller.view()
 
-    assert lines[selected] == "auto"
+    assert lines[selected] == "AUTO"
 
 
-def test_edit_starts_on_current_camera_value(registry):
-    camera = FakeCamera(values = {"white_balance": 1})
+def test_edit_white_balance_starts_on_current_camera_value(registry):
+    camera = FakeCamera(values = {"white_balance": 5600})
     controller = MenuController(registry, camera)
 
     controller.rotate(3)
     controller.press()
     lines, selected = controller.view()
 
-    assert lines[selected] == "incandescent"
+    assert lines[selected] == "5600K"
+    assert selected == 5
+
+
+def test_edit_white_balance_starts_on_auto_when_camera_says_auto(registry):
+    camera = FakeCamera(values = {"white_balance": "auto"})
+    controller = MenuController(registry, camera)
+
+    controller.rotate(3)
+    controller.press()
+
+    assert controller.view()[1] == 0
 
 
 def test_edit_shows_sensor_mode_names(controller):
@@ -128,12 +149,33 @@ def test_rotate_in_edit_writes_immediately_for_plain_values(controller, camera):
     assert camera.calls == [("iso", 200)]
 
 
-def test_rotate_in_edit_writes_enum_number_not_name(controller, camera):
+def test_rotate_in_edit_writes_kelvin_int_for_white_balance(controller, camera):
     controller.rotate(3)
     controller.press()
     controller.rotate(1)
 
-    assert camera.calls == [("white_balance", 1)]
+    assert camera.calls == [("white_balance", 2800)]
+    assert type(camera.calls[0][1]) is int
+
+
+def test_rotate_in_edit_writes_auto_for_white_balance(registry):
+    camera = FakeCamera(values = {"white_balance": 2800})
+    controller = MenuController(registry, camera)
+    controller.rotate(3)
+    controller.press()
+    controller.rotate(-1)
+
+    assert camera.calls == [("white_balance", "auto")]
+
+
+def test_rotate_in_edit_writes_matching_kelvin_from_current(registry):
+    camera = FakeCamera(values = {"white_balance": 5600})
+    controller = MenuController(registry, camera)
+    controller.rotate(3)
+    controller.press()
+    controller.rotate(1)
+
+    assert camera.calls == [("white_balance", 6500)]
 
 
 def test_mode_does_not_write_while_turning(controller, camera):
