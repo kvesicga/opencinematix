@@ -7,6 +7,7 @@ CHANNEL_CONTROLS = "cp_controls"
 CHANNEL_STATS = "cp_stats"
 
 LISTEN_TIMEOUT = 0.1
+JOIN_TIMEOUT = 2.0
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,9 @@ class RedisClient:
             self._stop.set()
 
         if threading.current_thread() is not self.listener:
-            self.listener.join()
+            self.listener.join(timeout = JOIN_TIMEOUT)
+            if self.listener.is_alive():
+                logger.warning("redis listener still running after close")
 
     def _listen(self):
         try:

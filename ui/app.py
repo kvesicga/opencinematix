@@ -92,10 +92,21 @@ def guarded(step, name):
         logger.exception("cleanup failed: %s", name)
 
 
+def fan_out(*handlers):
+    def call(stats):
+        for handler in handlers:
+            try:
+                handler(stats)
+            except Exception:
+                logger.exception("stats handler failed")
+    return call
+
+
 def main(stop = None, path = "config/controls.yaml"):
     from control.camera_state import CameraState
     from control.recorder import Recorder
     from control.redis_client import RedisClient
+    from control.restorer import Restorer
     from core.hal import registry as drivers
     from core.hal.bindings import load_controls
     from core.parameters import ParameterRegistry
@@ -116,9 +127,16 @@ def main(stop = None, path = "config/controls.yaml"):
     camera = CameraState(parameters, client)
     controller = MenuController(parameters, camera)
     recorder = Recorder(camera)
-    client.on_stats = recorder.handle_stats
+    restorer = Restorer(camera, parameters)
+    client.on_stats = fan_out(recorder.handle_stats, restorer.handle_stats)
 
-    stages = {"app": [], "trigger": [], "inputs": [], "display": []}
+    stages = {
+        "app": [],
+        "trigger": [],
+        "inputs": [],
+        "display": [],
+        "client": [("client.close", client.close)],
+    }
     built = {}
 
     def device(target):
@@ -169,7 +187,7 @@ def main(stop = None, path = "config/controls.yaml"):
             for number, handler in previous.items():
                 signal.signal(number, handler)
     finally:
-        for stage in ("app", "trigger", "inputs", "display"):
+        for stage in ("app", "trigger", "inputs", "display", "client"):
             for name, close in stages[stage]:
                 guarded(close, name)
 
