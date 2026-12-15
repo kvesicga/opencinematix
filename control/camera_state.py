@@ -10,7 +10,7 @@ class CameraState:
     def _handle_change(self, key, value):
         parameter = self.registry.parameter_name(key)
 
-        if parameter is None:
+        if parameter is None or value is None:
             return
 
         self.on_change(parameter, self.registry.convert(parameter, value))
