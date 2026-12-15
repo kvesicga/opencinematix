@@ -1,10 +1,12 @@
 import logging
 import threading
+import time
 
 import pytest
 
 from control.camera_state import CameraState
 from core.parameters import ParameterRegistry
+from core.white_balance import kelvin_to_gains
 
 CONFIG = "config/parameters.yaml"
 TIMEOUT = 2.0
@@ -221,3 +223,114 @@ def test_change_after_deletion_is_still_reported(watched_camera, redis_db, chann
 
     assert watched_camera.recorder.wait()
     assert watched_camera.recorder.calls == [("iso", 800)]
+
+
+def _expected_gains(kelvin):
+    registry = ParameterRegistry(CONFIG)
+    red, blue = kelvin_to_gains(registry.ct_curve, kelvin)
+
+    return f"{red},{blue}"
+
+
+def _collect_keys(pubsub, count):
+    keys = []
+    deadline = time.monotonic() + TIMEOUT
+
+    while len(keys) < count and time.monotonic() < deadline:
+        message = pubsub.get_message(timeout = 0.1)
+
+        if message and message["type"] == "message":
+            keys.append(message["data"])
+
+    return keys
+
+
+@pytest.fixture
+def controls_listener(redis_db, channels):
+    pubsub = redis_db.pubsub()
+    pubsub.subscribe(channels.controls)
+    pubsub.get_message(timeout = TIMEOUT)
+
+    yield pubsub
+
+    pubsub.close()
+
+
+def test_white_balance_auto_enables_awb(camera, redis_db):
+    camera.set("white_balance", "auto")
+
+    assert redis_db.get("awb") == "1"
+    assert redis_db.get("wb_user") == "auto"
+
+
+def test_white_balance_auto_leaves_gains_untouched(camera, redis_db):
+    camera.set("white_balance", "auto")
+
+    assert redis_db.get("cg_rb") is None
+
+
+def test_white_balance_kelvin_disables_awb_and_writes_gains(camera, redis_db):
+    camera.set("white_balance", 5600)
+
+    assert redis_db.get("awb") == "0"
+    assert redis_db.get("cg_rb") == _expected_gains(5600)
+    assert redis_db.get("wb_user") == "5600"
+
+
+def test_white_balance_gains_have_no_spaces(camera, redis_db):
+    camera.set("white_balance", 3200)
+
+    gains = redis_db.get("cg_rb")
+
+    assert " " not in gains
+    assert len(gains.split(",")) == 2
+
+
+def test_white_balance_kelvin_publishes_in_order(camera, controls_listener):
+    camera.set("white_balance", 5600)
+
+    assert _collect_keys(controls_listener, 3) == ["awb", "cg_rb", "wb_user"]
+
+
+def test_white_balance_auto_publishes_in_order(camera, controls_listener):
+    camera.set("white_balance", "auto")
+
+    assert _collect_keys(controls_listener, 2) == ["awb", "wb_user"]
+
+
+def test_white_balance_round_trip_kelvin(camera):
+    camera.set("white_balance", 5600)
+
+    assert camera.get("white_balance") == 5600
+    assert isinstance(camera.get("white_balance"), int)
+
+
+def test_white_balance_round_trip_auto(camera):
+    camera.set("white_balance", "auto")
+
+    assert camera.get("white_balance") == "auto"
+
+
+@pytest.mark.parametrize("value", [5500, "daylight"])
+def test_invalid_white_balance_raises_and_writes_nothing(camera, redis_db, value):
+    with pytest.raises(ValueError):
+        camera.set("white_balance", value)
+
+    assert redis_db.get("awb") is None
+    assert redis_db.get("cg_rb") is None
+    assert redis_db.get("wb_user") is None
+
+
+def test_remote_white_balance_change_is_reported(watched_camera, other_client):
+    other_client.set("white_balance", 5600)
+
+    assert watched_camera.recorder.wait()
+    assert ("white_balance", 5600) in watched_camera.recorder.calls
+
+
+@pytest.mark.parametrize("key, value", [("awb", 0), ("cg_rb", "3.0,1.5")])
+def test_remote_awb_or_gains_alone_are_not_reported(watched_camera, other_client, key, value):
+    other_client.client.set(key, value)
+
+    assert not watched_camera.recorder.wait(0.5)
+    assert watched_camera.recorder.calls == []
