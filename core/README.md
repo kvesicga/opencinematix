@@ -34,6 +34,7 @@ registry.convert("iso", "800")               # 800
 | `modes` | sensor modes from `config/sensors/<sensor>.yaml` |
 | `default_mode` | mode to start with |
 | `packing` | `P` on Pi 4, `U` on Pi 5, from the sensor file |
+| `ct_curve` | colour temperature curve from the sensor file |
 
 The sensor file is found through the `sensor` field of the parameter file, so
 swapping sensors means one changed line and a new file under
@@ -48,6 +49,9 @@ Conversion turns Redis text into the declared type. `bool` compares against
 `"1"` rather than using `bool()`, which would treat `"0"` as true. An
 unknown type raises `ValueError` instead of returning `None`.
 
+A `white_balance` value is the string `auto` or a Kelvin integer from
+`values`. Conversion turns the stored text back into `auto` or an `int`.
+
 `parameter_name` is the reverse of `redis_key` and returns `None` for keys
 that are not in the configuration, such as `frameCount`. Those are normal in
 Redis, so an unknown key is not an error here.
@@ -59,6 +63,13 @@ in the menu.
 
 Not yet handled: shutter angle and shutter speed are coupled through the
 frame rate.
+
+## white_balance.py
+
+`kelvin_to_gains(ct_curve, kelvin)` returns the red and blue gains for a
+colour temperature. It interpolates linearly between the two neighbouring
+points of the sensor's `ct_curve`, takes `1 / red` and `1 / blue`, and rounds
+to three decimals. Outside the curve it uses the nearest end point.
 
 ## Tests
 

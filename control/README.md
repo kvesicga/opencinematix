@@ -106,6 +106,19 @@ The preview goes black briefly while the camera restarts.
 `shutter_s` is not written back when the shutter angle changes, even though
 cinepi-raw recomputes it internally. Only `shutter_a` is reliable.
 
+### White balance
+
+cinepi-raw only treats `awb` as AWB on or off, so white balance is set
+through colour gains. See [ADR 0010](../docs/decisions/0010-white-balance-kelvin.md).
+
+- `auto` writes `awb` = 1.
+- A Kelvin value writes `awb` = 0, then `cg_rb` as `"r,b"` with the gains
+  from `kelvin_to_gains`.
+
+Then `wb_user` is written. The order matters: with `awb` at 0 cinepi-raw
+takes the gains from `cg_rb` at its next start. Only the DNG `AsShotNeutral`
+tag changes. The raw pixels do not.
+
 ### Remote changes
 
 Pass `on_change` to be told when another client writes a value. The callback
@@ -202,8 +215,9 @@ feeds it after the recorder, through the same `fan_out` in `ui/app.py`. See
   logged and skipped, and the rest are still sent.
 - `is_recording` is never restored.
 
-At startup cinepi-raw reads `iso`, `fps` (as an integer), `awb` and
-`shutter_s`, but not `shutter_a`. The sensor mode is not restored here.
+At startup cinepi-raw reads `iso`, `fps` (as an integer), `awb`, `cg_rb` and
+`shutter_s`, but not `shutter_a`. A restored `white_balance` writes `awb` and
+`cg_rb` again. The sensor mode is not restored here.
 `scripts/cinepi-start.sh` takes it from Redis.
 
 ## Tests
