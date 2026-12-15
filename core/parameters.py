@@ -19,6 +19,7 @@ class ParameterRegistry:
         self.modes = sensor_data["modes"]
         self.default_mode = sensor_data["default_mode"]
         self.packing = sensor_data["packing"]
+        self.ct_curve = sensor_data.get("ct_curve")
 
         self.names_by_key = {
             definition["key"]: name
@@ -42,7 +43,12 @@ class ParameterRegistry:
 
         if definition["type"] == "bool":
             return isinstance(value, bool)
-        
+
+        if definition["type"] == "white_balance":
+            if isinstance(value, str):
+                return value == "auto" and "auto" in definition["values"]
+            return type(value) is int and value in definition["values"]
+
         else:
             return value in definition["values"]
 
@@ -57,6 +63,11 @@ class ParameterRegistry:
             if value == "1":
                 return True
             return False
+
+        if definition["type"] == "white_balance":
+            if value == "auto":
+                return "auto"
+            return int(value)
 
         if definition["type"] == "int" or definition["type"] == "enum":
             return int(value)

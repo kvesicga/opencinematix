@@ -33,6 +33,12 @@ display rotation. The format is in
 have a binding are built. The display is drawn on its own thread, so input
 never waits for I2C.
 
+Stats messages go to the recorder first and then to the restorer. An error
+in one handler is logged and does not stop the other. On the first frame
+stats, and after a pause in stats, the last values from Redis are sent to
+the camera. See [`control/`](../control/README.md). The Redis client is
+closed last at shutdown.
+
 The menu button is on GPIO 22. The PSH switch of the combo board is dead,
 so a separate button sits on that pin. The encoder turns the selection, the
 button enters and leaves edit mode.

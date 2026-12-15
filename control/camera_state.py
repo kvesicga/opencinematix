@@ -1,3 +1,6 @@
+from core.white_balance import kelvin_to_gains
+
+
 class CameraState:
     def __init__(self, registry, client, on_change = None):
         self.registry = registry
@@ -10,7 +13,7 @@ class CameraState:
     def _handle_change(self, key, value):
         parameter = self.registry.parameter_name(key)
 
-        if parameter is None:
+        if parameter is None or value is None:
             return
 
         self.on_change(parameter, self.registry.convert(parameter, value))
@@ -26,11 +29,25 @@ class CameraState:
             self._set_mode(value)
             return
 
+        if parameter == "white_balance":
+            self._set_white_balance(value)
+            return
+
         if isinstance(value, bool):
             value = int(value)
 
         key = self.registry.redis_key(parameter)
         self.client.set(key, value)
+
+    def _set_white_balance(self, value):
+        if value == "auto":
+            self.client.set("awb", 1)
+        else:
+            r, b = kelvin_to_gains(self.registry.ct_curve, value)
+            self.client.set("awb", 0)
+            self.client.set("cg_rb", f"{r},{b}")
+
+        self.client.set(self.registry.redis_key("white_balance"), value)
 
     def _set_mode(self, mode):
         definition = self.registry.modes[mode]

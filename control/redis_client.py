@@ -6,6 +6,9 @@ import threading
 CHANNEL_CONTROLS = "cp_controls"
 CHANNEL_STATS = "cp_stats"
 
+LISTEN_TIMEOUT = 0.1
+JOIN_TIMEOUT = 2.0
+
 logger = logging.getLogger(__name__)
 
 
@@ -33,6 +36,9 @@ class RedisClient:
         self.on_change = on_change
         self.on_stats = on_stats
 
+        self._stop = threading.Event()
+        self._close_lock = threading.Lock()
+
         self.pubsub = self.r.pubsub()
         self.pubsub.subscribe(self.channel, self.stats_channel)
         self.listener = threading.Thread(target = self._listen,
@@ -48,17 +54,43 @@ class RedisClient:
         self.r.set(key, value)
         self.r.publish(self.channel, key)
 
+    def close(self):
+        with self._close_lock:
+            if self._stop.is_set():
+                return
+            self._stop.set()
+
+        if threading.current_thread() is not self.listener:
+            self.listener.join(timeout = JOIN_TIMEOUT)
+            if self.listener.is_alive():
+                logger.warning("redis listener still running after close")
+
     def _listen(self):
-        for message in self.pubsub.listen():
-            if message["type"] != "message":
-                continue
-            try:
-                if message["channel"] == self.stats_channel:
-                    self._handle_stats(message["data"])
-                else:
-                    self._handle_change(message["data"])
-            except Exception:
-                logger.exception("redis listener callback failed")
+        try:
+            while not self._stop.is_set():
+                message = self.pubsub.get_message(timeout = LISTEN_TIMEOUT)
+                if message is None or message["type"] != "message":
+                    continue
+                if self._stop.is_set():
+                    break
+                try:
+                    if message["channel"] == self.stats_channel:
+                        self._handle_stats(message["data"])
+                    else:
+                        self._handle_change(message["data"])
+                except Exception:
+                    logger.exception("redis listener callback failed")
+        finally:
+            self._release()
+
+    def _release(self):
+        try:
+            self.pubsub.unsubscribe()
+            self.pubsub.close()
+            self.r.close()
+            self.r.connection_pool.disconnect()
+        except Exception:
+            logger.exception("redis client cleanup failed")
 
     def _handle_stats(self, data):
         try:

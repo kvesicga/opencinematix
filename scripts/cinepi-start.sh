@@ -2,6 +2,7 @@
 #
 # Starts cinepi-raw with the verified parameters for Pi 4 and IMX477.
 # Any argument given here overrides the defaults below.
+# The mode comes from CAM_MODE, else the Redis key mode, else the default.
 
 set -Eeuo pipefail
 
@@ -9,9 +10,18 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/versions.env" 2>/dev/null || true
 
 CAM_PORT="${CAM_PORT:-cam0}"
-CAM_MODE="${CAM_MODE:-2028:1080:12:P}"
-CAM_WIDTH="${CAM_WIDTH:-2028}"
-CAM_HEIGHT="${CAM_HEIGHT:-1080}"
+
+if [[ -z "${CAM_MODE:-}" ]]; then
+    redis_mode="$(redis-cli --raw get mode 2>/dev/null)" || redis_mode=""
+    if [[ "$redis_mode" =~ ^[0-9]+:[0-9]+:[0-9]+:[PU]$ ]]; then
+        CAM_MODE="$redis_mode"
+    else
+        CAM_MODE="2028:1080:12:P"
+    fi
+fi
+IFS=: read -r mode_width mode_height _ <<< "$CAM_MODE"
+CAM_WIDTH="${CAM_WIDTH:-$mode_width}"
+CAM_HEIGHT="${CAM_HEIGHT:-$mode_height}"
 LORES_WIDTH="${LORES_WIDTH:-1280}"
 LORES_HEIGHT="${LORES_HEIGHT:-720}"
 PREVIEW_RECT="${PREVIEW_RECT:-0,30,1920,1020}"

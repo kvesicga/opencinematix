@@ -31,6 +31,9 @@ Other files:
 
 - `parameters.yaml`: the parameters of the menu and their Redis keys. See
   [`core/`](../core/README.md).
-- `sensors/imx477.yaml`: sensor modes, packing and default mode.
+- `sensors/imx477.yaml`: sensor modes, packing, default mode and `ct_curve`.
+  The curve is a flat list of Kelvin, red, blue triples, copied from the
+  libcamera tuning file `imx477.json`. White balance uses it to compute colour
+  gains. Another sensor needs its own curve.
 
 See [ADR 0006](../docs/decisions/0006-controls-schema.md).

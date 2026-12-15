@@ -16,6 +16,9 @@ rather than an edit.
 | [0005](0005-menu-typography.md) | Small font, inverted selection, menu-only parameters |
 | [0006](0006-controls-schema.md) | Generic devices and bindings in controls.yaml |
 | [0007](0007-record-trigger.md) | Record trigger for photo and video |
+| [0008](0008-private-test-redis.md) | A private Redis server for the tests |
+| [0009](0009-restore-last-values.md) | Restore the last values when the camera starts |
+| [0010](0010-white-balance-kelvin.md) | White balance in Kelvin through colour gains |
 
 Open decisions carried over from the project plan:
 
