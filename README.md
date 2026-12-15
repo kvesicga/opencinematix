@@ -127,7 +127,7 @@ own README.
 | Folder | Content |
 | ------ | ------- |
 | [`ui/`](ui/README.md) | OLED menu app and record trigger |
-| [`control/`](control/README.md) | Redis client, camera state, recorder |
+| [`control/`](control/README.md) | Redis client, camera state, recorder, restorer |
 | [`core/`](core/README.md) | parameter model |
 | [`core/hal/`](core/hal/README.md) | capability contracts, drivers, bindings |
 | [`config/`](config/README.md) | controls, parameters, sensor modes |
@@ -147,7 +147,8 @@ is built from source by `scripts/build-cinepi-base.sh`.
 
 Working: the build of cinepi-raw for Pi 4 and IMX477, the Redis client and
 camera state, and the OLED menu with encoder and menu button. The record
-button takes photos and videos.
+button takes photos and videos. The last values and sensor mode are restored
+at start.
 
 Not started: post-processing with darktable, systemd services, hardware
 design files and measurements.
@@ -168,6 +169,9 @@ cinepi-raw ignores `is_recording` and nothing is written.
 
 Record button: short press takes a photo, holding for 500 ms starts video,
 a press while recording stops it. Details in [`ui/`](ui/README.md).
+
+When the first frame stats arrive, the menu sends its last values to the
+camera. It does so again when stats resume after a pause.
 
 Tests:
 
@@ -203,6 +207,8 @@ the preview stays black, because it draws from the lores stream.
 The `:P` packing suffix is the Pi 4 form. Pi 5 uses `:U`.
 
 `scripts/cinepi-start.sh` starts it with the same options and no timeout.
+It takes the mode from `CAM_MODE`, else from the last mode in Redis, else
+2028:1080:12:P. Width and height follow the mode.
 
 Start and stop recording over Redis:
 

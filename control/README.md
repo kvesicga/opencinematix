@@ -57,8 +57,9 @@ suppression applies to the controls channel only.
 
 `close()` stops the listener thread, unsubscribes both channels and closes
 the pubsub and the connection. It is idempotent and safe to call from a
-callback. The listener polls with a 0.1 s timeout, so shutdown takes at most
-about that long.
+callback. The listener polls with a 0.1 s timeout, so shutdown normally takes
+about that long. `close()` waits at most 2 s (`JOIN_TIMEOUT`) for the listener
+and logs a warning if it is still running.
 
 Not yet handled: reconnection after a dropped connection, and type
 conversion.
@@ -128,7 +129,8 @@ its own writes.
 Note that cinepi-raw never publishes on `cp_controls`. It writes defaults at
 startup without notifying anyone, and only publishes frame data on
 `cp_stats`. This callback therefore only fires for other clients of this
-project, not for cinepi-raw itself.
+project, not for cinepi-raw itself. The menu and the camera are kept in step
+by the restorer, see below.
 
 ### Recording guard
 
@@ -177,8 +179,32 @@ change, outside its lock.
   startup.
 - If `is_recording` is already set at startup, the state is `video`.
 
-Feed it with `client.on_stats = recorder.handle_stats`. See
+The app passes stats to it first, through
+`client.on_stats = fan_out(recorder.handle_stats, restorer.handle_stats)`
+in `ui/app.py`. See
 [ADR 0007](../docs/decisions/0007-record-trigger.md).
+
+## restorer.py
+
+`Restorer(camera, registry, clock, gap)` sends the stored values to the
+camera. `clock` defaults to `time.monotonic` and `gap` to 2 s. The app
+feeds it after the recorder, through the same `fan_out` in `ui/app.py`. See
+[ADR 0009](../docs/decisions/0009-restore-last-values.md).
+
+- It restores on the first stats message, and again when stats resume after
+  more than `gap` seconds of silence, for example after cinepi-raw restarts.
+- A restore reads each menu parameter except type `mode` with
+  `CameraState.get` and writes it back with `CameraState.set`, so cinepi-raw
+  gets a `SET` and a `PUBLISH`.
+- Parameters with `live: false`, such as `fps`, go first. cinepi-raw computes
+  the exposure from the shutter angle and the current frame rate.
+- Missing values are skipped. A value that cannot be read or written is
+  logged and skipped, and the rest are still sent.
+- `is_recording` is never restored.
+
+At startup cinepi-raw reads `iso`, `fps` (as an integer), `awb` and
+`shutter_s`, but not `shutter_a`. The sensor mode is not restored here.
+`scripts/cinepi-start.sh` takes it from Redis.
 
 ## Tests
 
@@ -186,8 +212,8 @@ Feed it with `client.on_stats = recorder.handle_stats`. See
 `redis-server` that the test session starts on a free port. No test touches
 the system Redis on 6379. Each test uses its own channel names and closes
 its clients. See [ADR 0008](../docs/decisions/0008-private-test-redis.md).
-`test_recorder.py` needs no Redis.
+`test_recorder.py` and `test_restorer.py` need no Redis.
 
 ```bash
-python3 -m pytest tests/test_redis_client.py tests/test_camera_state.py tests/test_recorder.py -v
+python3 -m pytest tests/test_redis_client.py tests/test_camera_state.py tests/test_recorder.py tests/test_restorer.py -v
 ```

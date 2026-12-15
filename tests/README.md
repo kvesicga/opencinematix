@@ -26,4 +26,7 @@ clients, so parallel runs and a running app do not interfere. See
 (flushed connection), `channels` (unique channel names) and `make_client`
 (client factory that closes every client at teardown).
 
+`test_cinepi_start.py` runs `scripts/cinepi-start.sh` with stub executables
+for `cinepi-raw` and `redis-cli`. It needs no camera and no Redis.
+
 `tests/data/` holds recorded EC11 turns for `test_quadrature.py`.

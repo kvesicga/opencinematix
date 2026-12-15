@@ -4,5 +4,5 @@
 | ---- | ------- |
 | `build-cinepi-base.sh` | builds cinepi-raw and its dependencies, see [`docs/build-pi4.md`](../docs/build-pi4.md) |
 | `versions.env` | pinned repositories and revisions for the build |
-| `cinepi-start.sh` | starts cinepi-raw with the verified Pi 4 and IMX477 options. Arguments override the defaults |
+| `cinepi-start.sh` | starts cinepi-raw with the verified Pi 4 and IMX477 options. Arguments override the defaults. The mode comes from `CAM_MODE`, else the Redis key `mode`, else `2028:1080:12:P` |
 | `gpio_probe.py` | logs edges on GPIO 17, 27, 22 and 5 for a number of seconds, for new captures of the encoder |
