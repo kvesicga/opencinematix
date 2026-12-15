@@ -263,6 +263,15 @@ def test_white_balance_auto_enables_awb(camera, redis_db):
     assert redis_db.get("wb_user") == "auto"
 
 
+def test_white_balance_float_kelvin_is_rejected_and_not_written(camera, redis_db):
+    with pytest.raises(ValueError):
+        camera.set("white_balance", 5600.0)
+
+    assert redis_db.get("wb_user") is None
+    assert redis_db.get("awb") is None
+    assert redis_db.get("cg_rb") is None
+
+
 def test_white_balance_auto_leaves_gains_untouched(camera, redis_db):
     camera.set("white_balance", "auto")
 

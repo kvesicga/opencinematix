@@ -52,7 +52,7 @@ def test_white_balance_accepts_listed_kelvin(registry, kelvin):
     assert registry.is_valid("white_balance", kelvin)
 
 
-@pytest.mark.parametrize("value", [5500, "AUTO", "daylight", 1, None, True])
+@pytest.mark.parametrize("value", [5500, "AUTO", "daylight", 1, None, True, 5600.0, 2800.0])
 def test_white_balance_rejects_other_values(registry, value):
     assert not registry.is_valid("white_balance", value)
 
