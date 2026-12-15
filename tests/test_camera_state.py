@@ -1,3 +1,4 @@
+import logging
 import threading
 
 import pytest
@@ -190,3 +191,33 @@ def test_static_parameter_allowed_when_key_absent(camera, redis_db):
     camera.set("fps", 50)
 
     assert redis_db.get("fps") == "50"
+
+
+def test_deleted_key_is_ignored(watched_camera, redis_db, channels, caplog):
+    redis_db.set("iso", "800")
+
+    with caplog.at_level(logging.WARNING):
+        redis_db.delete("iso")
+        redis_db.publish(channels.controls, "iso")
+
+        assert not watched_camera.recorder.wait(0.5)
+
+    assert watched_camera.recorder.calls == []
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+def test_handle_change_ignores_none_value(watched_camera):
+    watched_camera._handle_change("iso", None)
+
+    assert watched_camera.recorder.calls == []
+
+
+def test_change_after_deletion_is_still_reported(watched_camera, redis_db, channels):
+    redis_db.delete("iso")
+    redis_db.publish(channels.controls, "iso")
+
+    redis_db.set("iso", "800")
+    redis_db.publish(channels.controls, "iso")
+
+    assert watched_camera.recorder.wait()
+    assert watched_camera.recorder.calls == [("iso", 800)]
