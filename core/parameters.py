@@ -45,8 +45,10 @@ class ParameterRegistry:
             return isinstance(value, bool)
 
         if definition["type"] == "white_balance":
-            return not isinstance(value, bool) and value in definition["values"]
-        
+            if isinstance(value, str):
+                return value == "auto" and "auto" in definition["values"]
+            return type(value) is int and value in definition["values"]
+
         else:
             return value in definition["values"]
 
