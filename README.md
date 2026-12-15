@@ -29,17 +29,30 @@ The setup currently in use. It is not meant as a constraint.
 | Board            | Raspberry Pi 4B Rev 1.4, 8 GB                     |
 | Sensor           | HQ Camera Module (IMX477) on CSI port `cam0`      |
 | Preview          | HDMI, 1920×1080 @ 60 Hz, live sensor image only   |
-| Controls         | Estardyn 1.3" OLED (I²C) + EC11 rotary encoder    |
+| Display          | Estardyn 1.3" OLED, SH1106, I²C `0x3c`, portrait  |
+| Controls         | EC11 rotary encoder, menu button, record button   |
 | Operating system | Raspberry Pi OS Lite (Bookworm), 64-bit           |
 
 The two displays serve separate purposes. HDMI carries nothing but the live
-preview of the sensor image. The OLED holds the menu: looks, ISO, shutter
-angle, FPS, white balance and resolution.
+preview of the sensor image. The OLED holds the menu: ISO, shutter angle,
+FPS, white balance and sensor mode.
+
+### Pins (BCM)
+
+| Function      | GPIO      | Note                                   |
+| ------------- | --------- | -------------------------------------- |
+| Encoder A, B  | 17, 27    | rest state A=0, B=1                    |
+| Menu button   | 22        | PSH switch of the combo board is dead  |
+| Record button | 5         | pin 29, ground on pin 30               |
+| OLED          | I²C bus 1 | address `0x3c`, `rotate: 1` (portrait) |
+
+The pins are set in [`config/controls.yaml`](config/controls.yaml).
 
 ### Sensor modes (IMX477)
 
 The target for the Pi 4 is **2028×1080 at 12 bit**. 4K is not realistic on
 this platform, since the Pi 4 uses the VC4 ISP rather than the Pi 5's PiSP.
+All modes are in [`config/sensors/imx477.yaml`](config/sensors/imx477.yaml).
 
 | Mode        | Format          | Max FPS |
 | ----------- | --------------- | ------- |
@@ -108,38 +121,61 @@ has to implement the same guard.
 
 ## Repository layout
 
-Layered, each layer depending only on the one below it.
+Layered, each layer depending only on the one below it. Each folder has its
+own README.
 
-```
-ui/                  OLED menu, later a web frontend
-control/             Redis client and control plane
-core/                parameter model
-core/hal/            capability contracts, drivers, bindings
-post/                darktable pipeline, switchable at runtime
-config/              hardware description, bindings, looks
-hardware/            PCB and mechanical design files
-services/            systemd units
-scripts/             build and setup scripts
-tests/               tests that run without hardware
-docs/                build log and notes
-docs/decisions/      numbered architecture decision records
-docs/measurements/   throughput, drop rate, thermal data
-```
+| Folder | Content |
+| ------ | ------- |
+| [`ui/`](ui/README.md) | OLED menu app and record trigger |
+| [`control/`](control/README.md) | Redis client, camera state, recorder |
+| [`core/`](core/README.md) | parameter model |
+| [`core/hal/`](core/hal/README.md) | capability contracts, drivers, bindings |
+| [`config/`](config/README.md) | controls, parameters, sensor modes |
+| [`tests/`](tests/README.md) | tests that run without camera hardware |
+| [`scripts/`](scripts/README.md) | build, start and probe scripts |
+| [`post/`](post/README.md) | darktable pipeline (planned) |
+| [`services/`](services/README.md) | systemd units (planned) |
+| [`hardware/`](hardware/README.md) | PCB and mechanical design files (empty) |
+| [`docs/build-pi4.md`](docs/build-pi4.md) | build log for the Pi 4 |
+| [`docs/decisions/`](docs/decisions/README.md) | architecture decision records |
+| [`docs/measurements/`](docs/measurements/README.md) | throughput, drop rate, thermal data |
 
 There is no capture layer in this repository. cinepi-raw fills that role and
 is built from source by `scripts/build-cinepi-base.sh`.
 
 ## Status
 
-Under development. Current stage: building the cinepi base for Pi 4 and
-IMX477 (libcamera, redis-plus-plus, cpp-mjpeg-streamer, cinepi-raw).
+Working: the build of cinepi-raw for Pi 4 and IMX477, the Redis client and
+camera state, and the OLED menu with encoder and menu button. The record
+button takes photos and videos.
+
+Not started: post-processing with darktable, systemd services, hardware
+design files and measurements.
 
 Everything has to be built from source. The prebuilt SDK images are not
 usable on the Pi 4, since the cinepi-sdk officially supports the Pi 5 only.
 
-Planned next: a Redis client in Python (testable locally without hardware),
-the OLED menu over I²C with the EC11 encoder, and a post-processing pipeline
-based on darktable.
+## Running the menu
+
+Start cinepi-raw first (see below), then run from the repo root:
+
+```bash
+python3 -m ui.app
+```
+
+Recordings go to `/media/RAW`. It must be a mounted drive. Otherwise
+cinepi-raw ignores `is_recording` and nothing is written.
+
+Record button: short press takes a photo, holding for 500 ms starts video,
+a press while recording stops it. Details in [`ui/`](ui/README.md).
+
+Tests:
+
+```bash
+python3 -m pytest
+```
+
+The Redis tests need a local Redis server and use database 15.
 
 ## Running cinepi-raw
 
@@ -165,6 +201,8 @@ the preview stays black, because it draws from the lores stream.
 
 The `:P` packing suffix is the Pi 4 form. Pi 5 uses `:U`.
 
+`scripts/cinepi-start.sh` starts it with the same options and no timeout.
+
 Start and stop recording over Redis:
 
 ```bash
@@ -174,5 +212,6 @@ redis-cli PUBLISH cp_controls is_recording
 
 ## Documentation
 
-The build process is written down in [`docs/`](docs/) as it happens,
-including the Pi 4 specifics that differ from the Pi 5.
+The build process is in [`docs/build-pi4.md`](docs/build-pi4.md), including the
+Pi 4 specifics that differ from the Pi 5. Decisions are in
+[`docs/decisions/`](docs/decisions/README.md).

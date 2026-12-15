@@ -1,9 +1,9 @@
 # post
 
-Post-processing pipeline based on darktable.
+Post-processing pipeline based on darktable. Planned, no code yet.
 
 Lives on the Pi and runs there, triggered once a capture finishes. Develops
-recorded DNGs and applies the look selected in the menu.
+recorded DNGs and applies the selected look.
 
 Can be switched on and off at runtime. Enabled for stills, disabled for
 video, where the frame rate leaves no room to process per frame. The switch

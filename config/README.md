@@ -1,6 +1,6 @@
 # config
 
-Hardware description, bindings and looks.
+Hardware description, bindings, parameters and sensor modes.
 
 Declarative only. Which devices exist and what they control belongs here, not
 in code. Adding a physical control should mean editing these files plus one
@@ -22,5 +22,15 @@ A device has an `id`, a `driver` and an optional `config` that goes to the
 driver as keyword arguments. The capability follows from the driver. Extra
 keys in a binding are settings for the target. Devices without a binding are
 checked but not built.
+
+The full file also holds the encoder (GPIO 17, 27), the menu button (GPIO 22)
+and the OLED (`port: 1`, `address: 0x3c`, `rotate: 1`, 90 degree steps
+clockwise). The targets are declared in `ui/app.py`.
+
+Other files:
+
+- `parameters.yaml`: the parameters of the menu and their Redis keys. See
+  [`core/`](../core/README.md).
+- `sensors/imx477.yaml`: sensor modes, packing and default mode.
 
 See [ADR 0006](../docs/decisions/0006-controls-schema.md).

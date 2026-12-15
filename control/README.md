@@ -146,7 +146,8 @@ Booleans are written as `1` and `0`, since Redis rejects Python bool values.
 
 ## recorder.py
 
-`Recorder` owns the take. State is `idle`, `photo` or `video`. It sets
+`Recorder` owns the take. It uses `time.monotonic` and `threading.Timer`,
+both injectable for tests. State is `idle`, `photo` or `video`. It sets
 `is_recording` through `CameraState` and tells listeners after each state
 change, outside its lock.
 
@@ -166,6 +167,8 @@ change, outside its lock.
   stops the take.
 - A call that makes no sense in the current state is ignored. If the camera
   write fails, the error is logged and the state stays.
+- A change of `is_recording` by another client is not followed after
+  startup.
 - If `is_recording` is already set at startup, the state is `video`.
 
 Feed it with `client.on_stats = recorder.handle_stats`. See
@@ -173,11 +176,12 @@ Feed it with `client.on_stats = recorder.handle_stats`. See
 
 ## Tests
 
-Both test files run against a real Redis server on database 15 and a
-separate channel, so they never touch live camera state. Pub/sub channels are
-global in Redis, which is why the channel is overridden rather than relying
-on the database number alone.
+`test_redis_client.py` and `test_camera_state.py` run against a real
+Redis server on database 15 and a separate channel, so they never touch
+live camera state. Pub/sub channels are global in Redis, which is why the
+channel is overridden rather than relying on the database number alone.
+`test_recorder.py` needs no Redis.
 
 ```bash
-python3 -m pytest tests/test_redis_client.py tests/test_camera_state.py -v
+python3 -m pytest tests/test_redis_client.py tests/test_camera_state.py tests/test_recorder.py -v
 ```

@@ -3,7 +3,18 @@
 User interface.
 
 First target is the OLED menu on the 1.3" I2C display with the EC11 rotary
-encoder: looks, ISO, shutter angle, FPS, white balance and resolution.
+encoder: ISO, shutter angle, FPS, white balance and sensor mode.
+
+| File | Content |
+| ---- | ------- |
+| `app.py` | `MenuApp`, the `TARGETS` of the bindings and `main()` |
+| `menu_controller.py` | browse and edit logic over the parameters |
+| `menu.py` | list with a scrolling window |
+| `async_display.py` | draws on its own thread, see [ADR 0004](../docs/decisions/0004-display-render-thread.md) |
+| `record_trigger.py` | button gestures for photo and video |
+
+`is_recording` is not in the menu. The record button is the only way to
+start a take from the device.
 
 The HDMI output is not driven from here. cinepi-raw renders the live preview
 directly to DRM.
@@ -22,17 +33,26 @@ display rotation. The format is in
 have a binding are built. The display is drawn on its own thread, so input
 never waits for I2C.
 
-The press button is on GPIO 22. The PSH switch of the combo board does not
-work, so a separate button sits on that pin.
+The menu button is on GPIO 22. The PSH switch of the combo board is dead,
+so a separate button sits on that pin. The encoder turns the selection, the
+button enters and leaves edit mode.
 
 ## Record trigger
 
 The record button is on GPIO 5. It is bound to `recording.trigger` and is
 optional. See [ADR 0007](../docs/decisions/0007-record-trigger.md).
+The state of a take comes from `Recorder`.
 
 - Short press: take a photo.
 - Hold for `hold_ms` (default 500 ms, set in the binding): start video.
 - Press while a video runs: stop.
+
+A photo is a clip of one frame. The recorder starts it half a frame period
+after a `cp_stats` message and stops it at 1.5 periods. See
+[`control/`](../control/README.md).
+
+Recordings go to `/media/RAW`. It must be a mounted drive. Otherwise
+cinepi-raw ignores `is_recording` and the UI cannot tell.
 
 While a take runs, row 0 is a status row and the menu has one row less. It
 shows `REC MM:SS` for video and `PHOTO` for a photo. The status row and the

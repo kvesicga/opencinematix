@@ -1,6 +1,6 @@
 # services
 
-systemd unit files.
+systemd unit files. None exist yet.
 
 The camera has to come up on power-on without a keyboard, a login or an SSH
 session. These units make that happen and restart a component if it dies.
@@ -9,8 +9,8 @@ Planned units:
 
 | Unit | Purpose |
 | ---- | ------- |
-| `cinepi-raw.service` | recording backend with the verified parameters |
-| `opencinematix-ui.service` | OLED menu |
+| `cinepi-raw.service` | recording backend, can run `scripts/cinepi-start.sh` |
+| `opencinematix-ui.service` | OLED menu, `python3 -m ui.app` from the repo root |
 
 Redis comes from the distribution package and needs no unit here.
 
