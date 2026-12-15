@@ -40,8 +40,8 @@ button enters and leaves edit mode.
 ## Record trigger
 
 The record button is on GPIO 5. It is bound to `recording.trigger` and is
-optional. See [ADR 0007](../docs/decisions/0007-record-trigger.md). The state of a take
-comes from `Recorder`.
+optional. See [ADR 0007](../docs/decisions/0007-record-trigger.md).
+The state of a take comes from `Recorder`.
 
 - Short press: take a photo.
 - Hold for `hold_ms` (default 500 ms, set in the binding): start video.

@@ -39,12 +39,12 @@ FPS, white balance and sensor mode.
 
 ### Pins (BCM)
 
-| Function      | GPIO | Note                                                |
-| ------------- | ---- | --------------------------------------------------- |
-| Encoder A, B  | 17, 27 | rest state A=0, B=1                             |
-| Menu button   | 22   | the PSH switch of the combo board is dead, so a separate button is used |
-| Record button | 5    | pin 29, ground on pin 30                            |
-| OLED          | I²C bus 1 | address `0x3c`, `rotate: 1` (portrait)         |
+| Function      | GPIO      | Note                                   |
+| ------------- | --------- | -------------------------------------- |
+| Encoder A, B  | 17, 27    | rest state A=0, B=1                    |
+| Menu button   | 22        | PSH switch of the combo board is dead  |
+| Record button | 5         | pin 29, ground on pin 30               |
+| OLED          | I²C bus 1 | address `0x3c`, `rotate: 1` (portrait) |
 
 The pins are set in [`config/controls.yaml`](config/controls.yaml).
 

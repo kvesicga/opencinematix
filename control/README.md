@@ -176,10 +176,11 @@ Feed it with `client.on_stats = recorder.handle_stats`. See
 
 ## Tests
 
-`test_redis_client.py` and `test_camera_state.py` run against a real Redis server on database 15 and a
-separate channel, so they never touch live camera state. Pub/sub channels are
-global in Redis, which is why the channel is overridden rather than relying
-on the database number alone. `test_recorder.py` needs no Redis.
+`test_redis_client.py` and `test_camera_state.py` run against a real
+Redis server on database 15 and a separate channel, so they never touch
+live camera state. Pub/sub channels are global in Redis, which is why the
+channel is overridden rather than relying on the database number alone.
+`test_recorder.py` needs no Redis.
 
 ```bash
 python3 -m pytest tests/test_redis_client.py tests/test_camera_state.py tests/test_recorder.py -v

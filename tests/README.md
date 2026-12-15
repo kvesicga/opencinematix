@@ -12,7 +12,8 @@ If a test needs real hardware to exercise HAL logic, the layering has leaked.
 python3 -m pytest
 ```
 
-Run it from the repo root. One file: `python3 -m pytest tests/test_recorder.py -v`.
+Run it from the repo root. One file:
+`python3 -m pytest tests/test_recorder.py -v`.
 
 The tests of `RedisClient` and `CameraState` need a Redis server on
 `127.0.0.1:6379`. They use database 15 and flush it. Pub/sub channels are

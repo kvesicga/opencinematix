@@ -32,4 +32,3 @@ Known gaps in `config/parameters.yaml`:
 - Shutter angle and shutter speed are coupled in cinepi-raw
   (`shutter_s = 1 / (fps * 360 / shutter_a)`). Changing FPS changes the
   exposure time, so the menu has to recompute what it shows.
-
