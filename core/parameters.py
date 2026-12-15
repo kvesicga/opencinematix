@@ -19,6 +19,7 @@ class ParameterRegistry:
         self.modes = sensor_data["modes"]
         self.default_mode = sensor_data["default_mode"]
         self.packing = sensor_data["packing"]
+        self.ct_curve = sensor_data.get("ct_curve")
 
         self.names_by_key = {
             definition["key"]: name
