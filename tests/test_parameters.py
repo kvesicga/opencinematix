@@ -92,3 +92,32 @@ def test_needs_confirm_true_for_sensor_mode(registry):
 
 def test_needs_confirm_false_by_default(registry):
     assert registry.needs_confirm("iso") is False
+
+
+IMX477_CT_CURVE = [
+    2360.0, 0.6009, 0.3093,
+    2848.0, 0.5071, 0.4,
+    2903.0, 0.4905, 0.4392,
+    3628.0, 0.4261, 0.5564,
+    3643.0, 0.4228, 0.5623,
+    4660.0, 0.3529, 0.68,
+    5579.0, 0.3227, 0.7,
+    6125.0, 0.3129, 0.71,
+    6671.0, 0.3065, 0.72,
+    7217.0, 0.3014, 0.73,
+    7763.0, 0.295, 0.74,
+    9505.0, 0.2524, 0.7856,
+]
+
+
+def test_loads_ct_curve_from_sensor(registry):
+    assert registry.ct_curve == IMX477_CT_CURVE
+
+
+def test_ct_curve_is_whole_triples(registry):
+    assert len(registry.ct_curve) % 3 == 0
+
+
+def test_ct_curve_temperatures_strictly_increase(registry):
+    temperatures = registry.ct_curve[::3]
+    assert all(a < b for a, b in zip(temperatures, temperatures[1:]))
