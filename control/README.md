@@ -115,9 +115,12 @@ through colour gains. See [ADR 0010](../docs/decisions/0010-white-balance-kelvin
 - A Kelvin value writes `awb` = 0, then `cg_rb` as `"r,b"` with the gains
   from `kelvin_to_gains`.
 
-Then `wb_user` is written. The order matters: with `awb` at 0 cinepi-raw
-takes the gains from `cg_rb` at its next start. Only the DNG `AsShotNeutral`
-tag changes. The raw pixels do not.
+Then `wb_user` is written. For a Kelvin value `awb` must end at 0 in Redis,
+because only then does cinepi-raw take the gains from `cg_rb` at its next
+start.
+
+The live view changes. The DNG stores the gains as the `AsShotNeutral` tag.
+The raw pixel data does not change.
 
 ### Remote changes
 
