@@ -130,10 +130,10 @@ own README.
 | [`control/`](control/README.md) | Redis client, camera state, recorder, restorer |
 | [`core/`](core/README.md) | parameter model |
 | [`core/hal/`](core/hal/README.md) | capability contracts, drivers, bindings |
-| [`config/`](config/README.md) | controls, parameters, sensor modes |
+| [`config/`](config/README.md) | controls, parameters, looks, post settings, sensor modes |
 | [`tests/`](tests/README.md) | tests that run without camera hardware |
 | [`scripts/`](scripts/README.md) | build, start and probe scripts |
-| [`post/`](post/README.md) | darktable pipeline (planned) |
+| [`post/`](post/README.md) | darktable photo development in a background queue |
 | [`services/`](services/README.md) | systemd units (planned) |
 | [`hardware/`](hardware/README.md) | PCB and mechanical design files (empty) |
 | [`docs/build-pi4.md`](docs/build-pi4.md) | build log for the Pi 4 |
@@ -148,10 +148,10 @@ is built from source by `scripts/build-cinepi-base.sh`.
 Working: the build of cinepi-raw for Pi 4 and IMX477, the Redis client and
 camera state, and the OLED menu with encoder and menu button. The record
 button takes photos and videos. The last values and sensor mode are restored
-at start.
+at start. Photos are developed to JPEG with darktable in a background queue,
+with a film look chosen in the menu.
 
-Not started: post-processing with darktable, systemd services, hardware
-design files and measurements.
+Not started: systemd services, hardware design files and measurements.
 
 Everything has to be built from source. The prebuilt SDK images are not
 usable on the Pi 4, since the cinepi-sdk officially supports the Pi 5 only.
@@ -165,10 +165,22 @@ python3 -m ui.app
 ```
 
 Recordings go to `/media/RAW`. It must be a mounted drive. Otherwise
-cinepi-raw ignores `is_recording` and nothing is written.
+cinepi-raw ignores `is_recording` and nothing is written. The setup uses a
+Kingston DataTraveler 3.0 on USB 3, exFAT, label `RAW`, mounted by UUID in
+`/etc/fstab`.
 
-Record button: short press takes a photo, holding for 500 ms starts video,
+Record button: short press takes a photo, holding for 1.5 s starts video,
 a press while recording stops it. Details in [`ui/`](ui/README.md).
+
+Photo development needs darktable on the Pi:
+
+```bash
+sudo apt install --no-install-recommends darktable
+```
+
+With the `look` menu entry on anything but `OFF`, each photo is developed to
+a JPEG in `/media/RAW/JPEG`. See [`post/`](post/README.md). Without
+`config/post.yaml` nothing is developed.
 
 When the first frame stats arrive, the menu sends its last values to the
 camera. It does so again when stats resume after a pause.

@@ -3,7 +3,7 @@
 User interface.
 
 First target is the OLED menu on the 1.3" I2C display with the EC11 rotary
-encoder: ISO, shutter angle, FPS, white balance and sensor mode.
+encoder: ISO, shutter angle, FPS, white balance, look and sensor mode.
 
 | File | Content |
 | ---- | ------- |
@@ -50,7 +50,8 @@ optional. See [ADR 0007](../docs/decisions/0007-record-trigger.md).
 The state of a take comes from `Recorder`.
 
 - Short press: take a photo.
-- Hold for `hold_ms` (default 500 ms, set in the binding): start video.
+- Hold for `hold_ms` (1500 ms, set in the binding and also the default in
+  `ui/app.py`): start video.
 - Press while a video runs: stop.
 
 A photo is a clip of one frame. The recorder starts it half a frame period
@@ -60,6 +61,16 @@ after a `cp_stats` message and stops it at 1.5 periods. See
 Recordings go to `/media/RAW`. It must be a mounted drive. Otherwise
 cinepi-raw ignores `is_recording` and the UI cannot tell.
 
-While a take runs, row 0 is a status row and the menu has one row less. It
-shows `REC MM:SS` for video and `PHOTO` for a photo. The status row and the
-menu selection are both inverted. The row is redrawn every 250 ms.
+While a take runs, or photos are waiting for development, row 0 is a status
+row and the menu has one row less. It shows `REC MM:SS` for video, `PHOTO`
+for a photo and `DEV <n>` when the recorder is idle and `n` photos are
+waiting or being developed. Video and photo take precedence over `DEV`. The
+status row and the menu selection are both inverted. The row is redrawn every
+250 ms, and at once when `n` changes.
+
+## Look
+
+The `LOOK` entry lists the labels from `config/looks.yaml`, `OFF` and
+`STANDARD` first. The encoder walks them like an enum. The id of the look is
+stored in Redis under `look`. The menu app takes the development queue from
+`main`, see [`post/`](../post/README.md).

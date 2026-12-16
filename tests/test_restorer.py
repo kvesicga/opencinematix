@@ -324,3 +324,10 @@ def test_default_clock_is_monotonic(camera, registry):
     restorer.handle_stats({})
 
     assert len(camera.sets) == 4
+
+
+def test_look_is_restored_with_its_id(restorer, camera):
+    camera.values["look"] = "vista_100"
+    restorer.handle_stats({})
+
+    assert ("look", "vista_100") in camera.sets

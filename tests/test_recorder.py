@@ -778,6 +778,125 @@ class TestStaleTimers:
         assert camera.sets == [True]
 
 
+class TestPhotoRecorded:
+    def test_false_initially(self, recorder):
+        assert recorder.photo_recorded is False
+
+    def test_false_when_started_in_video(self, clock):
+        recorder = Recorder(FakeCamera(recording = True), clock = clock, timer = FakeTimer)
+
+        assert recorder.photo_recorded is False
+
+    def test_is_read_only(self, recorder):
+        with pytest.raises(AttributeError):
+            recorder.photo_recorded = True
+
+    def test_false_while_waiting_for_stats(self, recorder):
+        photo_in_progress(recorder)
+
+        assert recorder.photo_recorded is False
+
+    def test_false_while_waiting_for_start_timer(self, recorder):
+        photo_started(recorder)
+
+        assert recorder.photo_recorded is False
+
+    def test_true_once_recording_started(self, recorder):
+        photo_running(recorder)
+
+        assert recorder.photo_recorded is True
+
+    def test_true_after_photo_stopped(self, recorder):
+        _, stop = photo_running(recorder)
+        stop.callback()
+
+        assert recorder.state == "idle"
+        assert recorder.photo_recorded is True
+
+    def test_true_after_photo_turned_into_video(self, recorder, camera):
+        _, stop = photo_running(recorder)
+        camera.set_error = RuntimeError("boom")
+        stop.callback()
+
+        assert recorder.state == "video"
+        assert recorder.photo_recorded is True
+
+    def test_true_when_listener_sees_idle(self, recorder):
+        seen = []
+        _, stop = photo_running(recorder)
+        recorder.add_listener(lambda: seen.append(recorder.photo_recorded))
+        stop.callback()
+
+        assert seen == [True]
+
+    def test_false_after_no_stats_timeout(self, recorder):
+        timer = photo_in_progress(recorder)
+        timer.callback()
+
+        assert recorder.state == "idle"
+        assert recorder.photo_recorded is False
+
+    def test_false_when_start_write_fails(self, recorder, camera):
+        _, start = photo_started(recorder)
+        camera.set_error = RuntimeError("boom")
+        start.callback()
+
+        assert recorder.state == "idle"
+        assert recorder.photo_recorded is False
+
+    def test_new_photo_resets_flag(self, recorder):
+        _, stop = photo_running(recorder)
+        stop.callback()
+        recorder.take_photo()
+
+        assert recorder.state == "photo"
+        assert recorder.photo_recorded is False
+
+    def test_reset_flag_stays_false_after_no_stats(self, recorder):
+        _, stop = photo_running(recorder)
+        stop.callback()
+        timer = photo_in_progress(recorder)
+        timer.callback()
+
+        assert recorder.photo_recorded is False
+
+    def test_reset_flag_stays_false_after_failed_start(self, recorder, camera):
+        _, stop = photo_running(recorder)
+        stop.callback()
+        _, start = photo_started(recorder)
+        camera.set_error = RuntimeError("boom")
+        start.callback()
+
+        assert recorder.photo_recorded is False
+
+    def test_ignored_take_photo_while_waiting_keeps_flag(self, recorder):
+        photo_in_progress(recorder)
+        recorder.take_photo()
+
+        assert recorder.photo_recorded is False
+
+    def test_ignored_take_photo_during_running_photo_keeps_flag(self, recorder):
+        photo_running(recorder)
+        recorder.take_photo()
+
+        assert recorder.photo_recorded is True
+
+    def test_ignored_take_photo_during_video_keeps_flag(self, recorder):
+        _, stop = photo_running(recorder)
+        stop.callback()
+        recorder.start_video()
+        recorder.take_photo()
+
+        assert recorder.state == "video"
+        assert recorder.photo_recorded is True
+
+    def test_video_does_not_change_flag(self, recorder):
+        recorder.start_video()
+        recorder.stop_video()
+
+        assert recorder.photo_recorded is False
+
+
 class TestListeners:
     def test_called_on_each_change(self, recorder):
         calls = []

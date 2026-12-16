@@ -1,0 +1,562 @@
+import dataclasses
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from post.developer import Developer
+from post.settings import PostSettings, load_settings
+
+CONFIG = Path(__file__).resolve().parent.parent / "config" / "post.yaml"
+
+BASE = {
+    "media": "/media/RAW",
+    "output": "JPEG",
+    "workers": 2,
+    "nice": 10,
+    "darktable": "darktable-cli",
+    "configdir": "~/.cache/opencinematix/darktable",
+    "workflow": "display-referred",
+    "styles": "post/styles",
+    "dng_timeout_s": 30,
+}
+
+
+def write_yaml(tmp_path, **changes):
+    data = {**BASE, **changes}
+    for key in [k for k, v in changes.items() if v is None]:
+        del data[key]
+    path = tmp_path / "post.yaml"
+    path.write_text(yaml.safe_dump(data))
+    return path
+
+
+class FakeProcess:
+    def __init__(self, returncode=0, create=None):
+        self.returncode = returncode
+        self.create = create
+        self.waited = False
+
+    def wait(self):
+        self.waited = True
+        if self.create is not None:
+            self.create.parent.mkdir(parents=True, exist_ok=True)
+            self.create.write_bytes(b"jpeg")
+        return self.returncode
+
+
+class FakePopen:
+    def __init__(self, process=None, error=None):
+        self.process = process or FakeProcess()
+        self.error = error
+        self.calls = []
+
+    def __call__(self, args, **kwargs):
+        self.calls.append((args, kwargs))
+        if self.error:
+            raise self.error
+        return self.process
+
+
+class FakeRun:
+    def __init__(self, on_call=None):
+        self.calls = []
+        self.on_call = on_call
+
+    def __call__(self, args, **kwargs):
+        self.calls.append((args, kwargs))
+        if self.on_call:
+            self.on_call()
+        return subprocess.CompletedProcess(args, 1)
+
+
+class FakeImport:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, db_path, paths):
+        self.calls.append((db_path, list(paths)))
+        return []
+
+
+@pytest.fixture
+def styles_dir(tmp_path):
+    root = tmp_path / "styles"
+    (root / "pack" / "deep").mkdir(parents=True)
+    (root / "b.dtstyle").write_text("b")
+    (root / "a.dtstyle").write_text("a")
+    (root / "pack" / "c.dtstyle").write_text("c")
+    (root / "pack" / "deep" / "d.dtstyle").write_text("d")
+    (root / "readme.txt").write_text("x")
+    (root / "pack" / "notes.md").write_text("x")
+    return root
+
+
+@pytest.fixture
+def settings(tmp_path, styles_dir):
+    return PostSettings(
+        media=tmp_path / "media",
+        output="JPEG",
+        workers=2,
+        nice=10,
+        darktable="darktable-cli",
+        configdir=tmp_path / "cfg",
+        workflow="display-referred",
+        styles=styles_dir,
+        dng_timeout_s=30.0,
+    )
+
+
+@pytest.fixture
+def popen():
+    return FakePopen()
+
+
+@pytest.fixture
+def run():
+    return FakeRun()
+
+
+@pytest.fixture
+def importer():
+    return FakeImport()
+
+
+@pytest.fixture
+def developer(settings, popen, run, importer):
+    return Developer(settings, popen=popen, run=run, import_styles=importer)
+
+
+@pytest.fixture
+def dng(tmp_path):
+    path = tmp_path / "media" / "clip_0001" / "frame.dng"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"dng")
+    return path
+
+
+def test_load_settings_real_config():
+    settings = load_settings(CONFIG)
+    assert settings.media == Path("/media/RAW")
+    assert settings.output == "JPEG"
+    assert settings.workers == 2
+    assert settings.nice == 10
+    assert settings.darktable == "darktable-cli"
+    assert settings.configdir == Path.home() / ".cache/opencinematix/darktable"
+    assert settings.workflow == "display-referred"
+    assert settings.styles == Path("post/styles")
+    assert settings.dng_timeout_s == 30
+
+
+def test_load_settings_types(tmp_path):
+    settings = load_settings(write_yaml(tmp_path))
+    assert isinstance(settings.media, Path)
+    assert isinstance(settings.output, str)
+    assert isinstance(settings.workers, int)
+    assert isinstance(settings.nice, int)
+    assert isinstance(settings.darktable, str)
+    assert isinstance(settings.configdir, Path)
+    assert isinstance(settings.workflow, str)
+    assert isinstance(settings.styles, Path)
+    assert isinstance(settings.dng_timeout_s, float)
+
+
+def test_load_settings_expands_configdir(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    settings = load_settings(write_yaml(tmp_path, configdir="~/dt"))
+    assert settings.configdir == tmp_path / "dt"
+
+
+def test_load_settings_keeps_relative_styles(tmp_path):
+    settings = load_settings(write_yaml(tmp_path, styles="my/styles"))
+    assert settings.styles == Path("my/styles")
+    assert not settings.styles.is_absolute()
+
+
+def test_load_settings_reads_custom_values(tmp_path):
+    settings = load_settings(
+        write_yaml(
+            tmp_path,
+            media=str(tmp_path / "m"),
+            output="OUT",
+            workers=4,
+            nice=5,
+            darktable="dt",
+            workflow="scene-referred",
+            dng_timeout_s=1.5,
+        )
+    )
+    assert settings.media == tmp_path / "m"
+    assert settings.output == "OUT"
+    assert settings.workers == 4
+    assert settings.nice == 5
+    assert settings.darktable == "dt"
+    assert settings.workflow == "scene-referred"
+    assert settings.dng_timeout_s == 1.5
+
+
+def test_settings_are_frozen(tmp_path):
+    settings = load_settings(write_yaml(tmp_path))
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        settings.workers = 5
+
+
+@pytest.mark.parametrize("workers", [0, -1])
+def test_load_settings_rejects_bad_workers(tmp_path, workers):
+    with pytest.raises(ValueError):
+        load_settings(write_yaml(tmp_path, workers=workers))
+
+
+@pytest.mark.parametrize("key", list(BASE))
+def test_load_settings_missing_key(tmp_path, key):
+    with pytest.raises((KeyError, ValueError)):
+        load_settings(write_yaml(tmp_path, **{key: None}))
+
+
+def test_output_and_partial_dirs(developer, settings):
+    assert developer.output_dir == settings.media / "JPEG"
+    assert developer.partial_dir == settings.media / "JPEG" / ".partial"
+
+
+def test_output_path_named_after_clip_folder(developer, settings, dng):
+    assert developer.output_path(dng) == settings.media / "JPEG" / "clip_0001.jpg"
+
+
+def test_command_with_style(developer, settings, dng, tmp_path):
+    partial = tmp_path / "p.jpg"
+    configdir = tmp_path / "cfg" / "w0"
+    assert developer.command(dng, partial, "my|style", configdir) == [
+        "nice",
+        "-n",
+        "10",
+        "ionice",
+        "-c",
+        "3",
+        "darktable-cli",
+        str(dng),
+        str(partial),
+        "--style",
+        "my|style",
+        "--core",
+        "--configdir",
+        str(configdir),
+        "--library",
+        ":memory:",
+        "--conf",
+        "plugins/darkroom/workflow=display-referred",
+    ]
+
+
+@pytest.mark.parametrize("style", [None, ""])
+def test_command_without_style(developer, dng, tmp_path, style):
+    partial = tmp_path / "p.jpg"
+    configdir = tmp_path / "cfg" / "w0"
+    assert developer.command(dng, partial, style, configdir) == [
+        "nice",
+        "-n",
+        "10",
+        "ionice",
+        "-c",
+        "3",
+        "darktable-cli",
+        str(dng),
+        str(partial),
+        "--core",
+        "--configdir",
+        str(configdir),
+        "--library",
+        ":memory:",
+        "--conf",
+        "plugins/darkroom/workflow=display-referred",
+    ]
+
+
+def test_command_keeps_full_resolution(developer, dng, tmp_path):
+    command = developer.command(dng, tmp_path / "p.jpg", "s", tmp_path)
+    assert "--width" not in command
+    assert "--height" not in command
+
+
+def test_command_uses_settings(settings, popen, run, importer, dng, tmp_path):
+    changed = dataclasses.replace(
+        settings, nice=3, darktable="dt", workflow="scene-referred"
+    )
+    developer = Developer(changed, popen=popen, run=run, import_styles=importer)
+    command = developer.command(dng, tmp_path / "p.jpg", None, tmp_path)
+    assert command[:7] == ["nice", "-n", "3", "ionice", "-c", "3", "dt"]
+    assert command[-1] == "plugins/darkroom/workflow=scene-referred"
+
+
+def test_setup_returns_worker_configdir(developer, settings):
+    assert developer.setup(1) == settings.configdir / "w1"
+    assert (settings.configdir / "w1").is_dir()
+
+
+def test_setup_initialises_when_db_missing(developer, settings, run):
+    configdir = developer.setup(0)
+    assert len(run.calls) == 1
+    args, kwargs = run.calls[0]
+    assert args == [
+        "darktable-cli",
+        "/nonexistent.dng",
+        str(configdir / "init.jpg"),
+        "--core",
+        "--configdir",
+        str(configdir),
+        "--library",
+        ":memory:",
+    ]
+    assert kwargs["stdout"] == subprocess.DEVNULL
+    assert kwargs["stderr"] == subprocess.DEVNULL
+    assert kwargs["timeout"] == 60
+
+
+def test_setup_ignores_init_return_code(developer, importer):
+    developer.setup(0)
+    assert len(importer.calls) == 1
+
+
+def test_setup_init_timeout_is_logged_and_raised(settings, popen, importer, caplog):
+    def run(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs.get("timeout", 60))
+
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer)
+    with caplog.at_level("WARNING"):
+        with pytest.raises(subprocess.TimeoutExpired):
+            developer.setup(0)
+    assert any(r.levelno >= 30 for r in caplog.records)
+    assert importer.calls == []
+
+
+def test_setup_skips_init_when_db_exists(developer, settings, run):
+    configdir = settings.configdir / "w0"
+    configdir.mkdir(parents=True)
+    (configdir / "data.db").write_bytes(b"")
+    developer.setup(0)
+    assert run.calls == []
+
+
+def test_setup_initialises_each_missing_worker(developer, settings, run):
+    developer.setup(0)
+    (settings.configdir / "w1").mkdir(parents=True)
+    (settings.configdir / "w1" / "data.db").write_bytes(b"")
+    developer.setup(1)
+    developer.setup(2)
+    assert len(run.calls) == 2
+
+
+def test_setup_imports_styles_sorted(developer, settings, importer, styles_dir):
+    configdir = developer.setup(0)
+    assert importer.calls == [
+        (
+            configdir / "data.db",
+            [
+                styles_dir / "a.dtstyle",
+                styles_dir / "b.dtstyle",
+                styles_dir / "pack" / "c.dtstyle",
+                styles_dir / "pack" / "deep" / "d.dtstyle",
+            ],
+        )
+    ]
+
+
+def test_setup_imports_even_when_db_exists(developer, settings, importer):
+    configdir = settings.configdir / "w0"
+    configdir.mkdir(parents=True)
+    (configdir / "data.db").write_bytes(b"")
+    developer.setup(0)
+    assert len(importer.calls) == 1
+
+
+def test_setup_imports_after_init(settings, popen, styles_dir):
+    order = []
+    run = FakeRun(on_call=lambda: order.append("init"))
+
+    def importer(db_path, paths):
+        order.append("import")
+        return []
+
+    Developer(settings, popen=popen, run=run, import_styles=importer).setup(0)
+    assert order == ["init", "import"]
+
+
+def test_setup_with_no_styles(settings, popen, run, importer, tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    changed = dataclasses.replace(settings, styles=empty)
+    Developer(changed, popen=popen, run=run, import_styles=importer).setup(0)
+    assert importer.calls[0][1] == []
+
+
+def test_develop_success_moves_file(developer, settings, popen, dng, tmp_path):
+    developer.clear_partial()
+    partial = developer.partial_dir / "clip_0001.jpg"
+    popen.process = FakeProcess(0, create=partial)
+    result = developer.develop(dng, "style", tmp_path / "cfg")
+    final = settings.media / "JPEG" / "clip_0001.jpg"
+    assert result == final
+    assert final.read_bytes() == b"jpeg"
+    assert not partial.exists()
+
+
+def test_develop_creates_missing_partial_dir(developer, settings, popen, dng, tmp_path):
+    seen = []
+    original = popen.__call__
+
+    def spy(args, **kwargs):
+        seen.append(developer.partial_dir.is_dir())
+        return original(args, **kwargs)
+
+    partial = developer.partial_dir / "clip_0001.jpg"
+    popen.process = FakeProcess(0)
+    popen.process.wait = lambda: (partial.write_bytes(b"jpeg"), 0)[1]
+    developer.popen = spy
+    assert not developer.partial_dir.exists()
+
+    result = developer.develop(dng, "style", tmp_path / "cfg")
+
+    assert seen == [True]
+    assert result == settings.media / "JPEG" / "clip_0001.jpg"
+    assert result.read_bytes() == b"jpeg"
+
+
+def test_develop_calls_popen_with_command(developer, popen, dng, tmp_path):
+    developer.clear_partial()
+    partial = developer.partial_dir / "clip_0001.jpg"
+    configdir = tmp_path / "cfg"
+    developer.develop(dng, "style", configdir)
+    args, kwargs = popen.calls[0]
+    assert args == developer.command(dng, partial, "style", configdir)
+    assert kwargs["stdout"] == subprocess.DEVNULL
+    assert kwargs["stderr"] == subprocess.DEVNULL
+
+
+def test_develop_starts_new_session(developer, popen, dng, tmp_path):
+    developer.develop(dng, None, tmp_path)
+    assert popen.calls[0][1]["start_new_session"] is True
+
+
+def test_develop_without_style_omits_style_flag(developer, popen, dng, tmp_path):
+    developer.develop(dng, None, tmp_path)
+    assert "--style" not in popen.calls[0][0]
+
+
+def test_develop_failure_removes_partial(developer, popen, dng, tmp_path):
+    developer.clear_partial()
+    partial = developer.partial_dir / "clip_0001.jpg"
+    popen.process = FakeProcess(1, create=partial)
+    assert developer.develop(dng, "style", tmp_path) is None
+    assert not partial.exists()
+    assert not developer.output_path(dng).exists()
+
+
+def test_develop_failure_without_partial(developer, popen, dng, tmp_path):
+    popen.process = FakeProcess(2)
+    assert developer.develop(dng, "style", tmp_path) is None
+
+
+def test_develop_success_code_without_file(developer, popen, dng, tmp_path):
+    popen.process = FakeProcess(0)
+    assert developer.develop(dng, "style", tmp_path) is None
+    assert not developer.output_path(dng).exists()
+
+
+def test_develop_removes_stale_partial_before_start(developer, popen, dng, tmp_path):
+    developer.clear_partial()
+    partial = developer.partial_dir / "clip_0001.jpg"
+    partial.write_bytes(b"stale")
+    seen = []
+
+    class Checking(FakeProcess):
+        def wait(self):
+            seen.append(partial.exists())
+            return 0
+
+    popen.process = Checking()
+    assert developer.develop(dng, "style", tmp_path) is None
+    assert seen == [False]
+
+
+def test_develop_stale_partial_not_published(developer, popen, dng, tmp_path):
+    developer.clear_partial()
+    (developer.partial_dir / "clip_0001.jpg").write_bytes(b"stale")
+    popen.process = FakeProcess(0)
+    assert developer.develop(dng, "style", tmp_path) is None
+    assert not developer.output_path(dng).exists()
+
+
+def test_develop_on_start_receives_process(developer, popen, dng, tmp_path):
+    received = []
+    developer.develop(dng, "style", tmp_path, on_start=received.append)
+    assert received == [popen.process]
+
+
+def test_develop_on_start_called_before_wait(developer, popen, dng, tmp_path):
+    states = []
+    developer.develop(
+        dng,
+        "style",
+        tmp_path,
+        on_start=lambda process: states.append(process.waited),
+    )
+    assert states == [False]
+    assert popen.process.waited
+
+
+def test_develop_without_on_start(developer, dng, tmp_path):
+    assert developer.develop(dng, "style", tmp_path) is None
+
+
+def test_develop_popen_oserror(settings, run, importer, dng, tmp_path):
+    popen = FakePopen(error=OSError("no such file"))
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer)
+    called = []
+    assert developer.develop(dng, "style", tmp_path, on_start=called.append) is None
+    assert called == []
+
+
+def test_develop_popen_oserror_leaves_no_partial(settings, run, importer, dng, tmp_path):
+    popen = FakePopen(error=FileNotFoundError("darktable-cli"))
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer)
+    developer.clear_partial()
+    (developer.partial_dir / "clip_0001.jpg").write_bytes(b"stale")
+    assert developer.develop(dng, "style", tmp_path) is None
+    assert not developer.output_path(dng).exists()
+
+
+def test_develop_failure_logs_warning(developer, popen, dng, tmp_path, caplog):
+    popen.process = FakeProcess(1)
+    with caplog.at_level("WARNING"):
+        developer.develop(dng, "style", tmp_path)
+    assert any(r.levelname == "WARNING" for r in caplog.records)
+
+
+def test_clear_partial_creates_dirs(developer, settings):
+    developer.clear_partial()
+    assert (settings.media / "JPEG").is_dir()
+    assert (settings.media / "JPEG" / ".partial").is_dir()
+
+
+def test_clear_partial_empties_partial_dir(developer):
+    developer.clear_partial()
+    (developer.partial_dir / "a.jpg").write_bytes(b"x")
+    (developer.partial_dir / "b.jpg").write_bytes(b"y")
+    developer.clear_partial()
+    assert list(developer.partial_dir.iterdir()) == []
+
+
+def test_clear_partial_keeps_finished_jpegs(developer):
+    developer.clear_partial()
+    done = developer.output_dir / "done.jpg"
+    done.write_bytes(b"x")
+    (developer.partial_dir / "a.jpg").write_bytes(b"y")
+    developer.clear_partial()
+    assert done.read_bytes() == b"x"
+    assert developer.partial_dir.is_dir()
+
+
+def test_clear_partial_is_repeatable(developer):
+    developer.clear_partial()
+    developer.clear_partial()
+    assert developer.partial_dir.is_dir()

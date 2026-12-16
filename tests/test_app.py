@@ -1,5 +1,6 @@
 import importlib
 import logging
+import os
 import signal
 import sys
 import threading
@@ -113,8 +114,16 @@ def test_real_controls_file_loads(app_module):
         "menu.rotate": {"device": "menu_encoder", "options": {}},
         "menu.press": {"device": "menu_button", "options": {}},
         "menu.display": {"device": "oled", "options": {}},
-        "recording.trigger": {"device": "rec_button", "options": {"hold_ms": 500}},
+        "recording.trigger": {"device": "rec_button", "options": {"hold_ms": 1500}},
     }
+
+
+def test_real_controls_record_hold_is_1500_ms(app_module):
+    from core.hal.bindings import load_controls
+
+    controls = load_controls(CONFIG, app_module.TARGETS)
+
+    assert controls.bindings["recording.trigger"]["options"]["hold_ms"] == 1500
 
 
 def test_real_controls_values_have_expected_types(app_module):
@@ -707,6 +716,197 @@ def test_tick_error_is_logged_not_raised(app_module, controller, caplog):
     assert records[0].exc_info[1] is error
 
 
+class FakeQueue:
+    def __init__(self, pending = 0):
+        self.count = pending
+        self.listeners = []
+
+    def add_listener(self, callback):
+        self.listeners.append(callback)
+
+    def pending(self):
+        return self.count
+
+
+def make_queue_app(app_module, controller, display, pending = 0, state = "idle", recorder = True):
+    queue = FakeQueue(pending)
+    rec = FakeRecorder(state) if recorder else None
+    return app_module.MenuApp(controller, display, rec, queue), rec, queue
+
+
+def test_app_registers_refresh_as_queue_listener(app_module, controller, display):
+    app, _, queue = make_queue_app(app_module, controller, display)
+
+    assert queue.listeners == [app.refresh]
+
+
+def test_app_without_queue_registers_nothing_extra(app_module, controller, display):
+    app, recorder = make_app(app_module, controller, display)
+
+    assert recorder.listeners == [app.refresh]
+
+
+def test_queue_is_optional_fourth_argument(app_module, controller, display):
+    app = app_module.MenuApp(controller, display, None, None)
+    app.start()
+
+    assert display.shown == [["a", "b"]]
+
+
+def test_idle_with_pending_renders_dev_status_row(app_module, controller, display):
+    app, _, _ = make_queue_app(app_module, controller, display, pending = 3)
+    app.start()
+
+    assert controller.calls == [("view", 4)]
+    assert display.shown == [["DEV 3", "a", "b"]]
+    assert display.selections == [(0, 2)]
+
+
+def test_dev_status_without_selection(app_module, display):
+    controller = FakeController(selected = None)
+    app, _, _ = make_queue_app(app_module, controller, display, pending = 1)
+    app.start()
+
+    assert display.shown == [["DEV 1", "a", "b"]]
+    assert display.selections == [(0,)]
+
+
+def test_dev_status_with_selection_zero(app_module, display):
+    controller = FakeController(selected = 0)
+    app, _, _ = make_queue_app(app_module, controller, display, pending = 1)
+    app.start()
+
+    assert display.selections == [(0, 1)]
+
+
+def test_dev_status_shows_large_count(app_module, controller, display):
+    app, _, _ = make_queue_app(app_module, controller, display, pending = 12)
+    app.start()
+
+    assert display.shown[0][0] == "DEV 12"
+
+
+def test_idle_without_pending_renders_plain_menu(app_module, controller, display):
+    app, _, _ = make_queue_app(app_module, controller, display, pending = 0)
+    app.start()
+
+    assert controller.calls == [("view", 5)]
+    assert display.shown == [["a", "b"]]
+    assert display.selections == [1]
+
+
+def test_dev_status_without_recorder(app_module, controller, display):
+    app, _, _ = make_queue_app(app_module, controller, display, pending = 2, recorder = False)
+    app.start()
+
+    assert controller.calls == [("view", 4)]
+    assert display.shown == [["DEV 2", "a", "b"]]
+    assert display.selections == [(0, 2)]
+
+
+def test_no_dev_status_without_recorder_or_pending(app_module, controller, display):
+    app, _, _ = make_queue_app(app_module, controller, display, pending = 0, recorder = False)
+    app.start()
+
+    assert display.shown == [["a", "b"]]
+
+
+def test_video_takes_precedence_over_dev(app_module, controller, display):
+    app, _, _ = make_queue_app(app_module, controller, display, pending = 4, state = "video")
+    app.start()
+
+    assert controller.calls == [("view", 4)]
+    assert display.shown == [["REC 00:00", "a", "b"]]
+    assert display.selections == [(0, 2)]
+
+
+def test_photo_takes_precedence_over_dev(app_module, controller, display):
+    app, _, _ = make_queue_app(app_module, controller, display, pending = 4, state = "photo")
+    app.start()
+
+    assert controller.calls == [("view", 4)]
+    assert display.shown == [["PHOTO", "a", "b"]]
+
+
+def test_queue_listener_redraws_with_new_count(app_module, controller, display):
+    app, _, queue = make_queue_app(app_module, controller, display)
+    queue.count = 2
+    queue.listeners[0]()
+    queue.count = 1
+    queue.listeners[0]()
+
+    assert [lines[0] for lines in display.shown] == ["DEV 2", "DEV 1"]
+
+
+def test_queue_listener_returns_to_plain_menu(app_module, controller, display):
+    app, _, queue = make_queue_app(app_module, controller, display, pending = 1)
+    queue.count = 0
+    queue.listeners[0]()
+
+    assert display.shown == [["a", "b"]]
+    assert display.selections == [1]
+
+
+def test_queue_listener_does_nothing_after_close(app_module, controller, display):
+    app, _, queue = make_queue_app(app_module, controller, display)
+    app.close()
+    queue.count = 2
+    queue.listeners[0]()
+
+    assert display.shown == []
+
+
+def test_dev_status_is_lost_when_video_starts_and_back_after(app_module, controller, display):
+    app, recorder, _ = make_queue_app(app_module, controller, display, pending = 2)
+    app.start()
+    recorder.state = "video"
+    app.refresh()
+    recorder.state = "idle"
+    app.refresh()
+
+    assert [lines[0] for lines in display.shown] == ["DEV 2", "REC 00:00", "DEV 2"]
+
+
+def test_rotate_with_pending_uses_reduced_capacity(app_module, controller, display):
+    app, _, _ = make_queue_app(app_module, controller, display, pending = 1)
+    app.rotate(1)
+
+    assert controller.calls == [("rotate", 1), ("view", 4)]
+    assert display.shown == [["DEV 1", "a", "b"]]
+
+
+def test_tick_renders_when_idle_with_pending(app_module, controller, display):
+    app, _, queue = make_queue_app(app_module, controller, display, pending = 2)
+    app.tick()
+    app.tick()
+
+    assert controller.calls == [("view", 4), ("view", 4)]
+    assert len(display.shown) == 2
+
+
+def test_tick_renders_with_pending_without_recorder(app_module, controller, display):
+    app, _, _ = make_queue_app(app_module, controller, display, pending = 2, recorder = False)
+    app.tick()
+
+    assert display.shown == [["DEV 2", "a", "b"]]
+
+
+def test_tick_does_nothing_when_idle_and_nothing_pending(app_module, controller, display):
+    app, _, _ = make_queue_app(app_module, controller, display, pending = 0)
+    app.tick()
+
+    assert controller.calls == []
+    assert display.shown == []
+
+
+def test_tick_does_nothing_with_pending_after_close(app_module, controller, display):
+    app, _, _ = make_queue_app(app_module, controller, display, pending = 2)
+    app.close()
+    app.tick()
+
+    assert display.shown == []
+
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -732,12 +932,23 @@ class Hardware:
         self.client = None
         self.trigger = None
         self.device_kwargs = {}
+        self.post_log = []
+        self.mounted = True
+        self.pending = 0
+        self.settings = None
+        self.settings_path = None
+        self.developer = None
+        self.finder = None
+        self.queue = None
+        self.coordinator = None
+        self.close_snapshot = None
 
 
 @pytest.fixture
 def hw(monkeypatch):
     hw = Hardware()
     monkeypatch.chdir(ROOT)
+    monkeypatch.setattr(os.path, "ismount", lambda path: hw.mounted)
 
     def device_hooks(name):
         def new():
@@ -909,6 +1120,74 @@ def hw(monkeypatch):
 
         def close(self):
             self._close()
+
+    def load_settings(path):
+        hw.post_log.append("settings.load")
+        hw.settings_path = path
+        hw.settings = types.SimpleNamespace(
+            media = Path("/media/RAW"), workers = 3, dng_timeout_s = 12.5
+        )
+        return hw.settings
+
+    class Developer:
+        def __init__(self, settings, *args, **kwargs):
+            hw.post_log.append("developer.new")
+            hw.developer = self
+            self.settings = settings
+
+        def clear_partial(self):
+            hw.post_log.append("developer.clear_partial")
+
+    class ClipFinder:
+        def __init__(self, media, *args, **kwargs):
+            hw.post_log.append("finder.new")
+            hw.finder = self
+            self.media = media
+            self.kwargs = kwargs
+
+    class DevelopQueue:
+        def __init__(self, finder, developer, *args, **kwargs):
+            hw.post_log.append("queue.new")
+            hw.queue = self
+            self.finder = finder
+            self.developer = developer
+            self.kwargs = kwargs
+            self.listeners = []
+
+        def add_listener(self, callback):
+            self.listeners.append(callback)
+
+        def pending(self):
+            return hw.pending
+
+        def start(self):
+            hw.post_log.append("queue.start")
+
+        def close(self):
+            hw.post_log.append("queue.close")
+            hw.close_snapshot = list(hw.log)
+            error = hw.fail.get("queue.close")
+            if error:
+                raise error
+
+    class Coordinator:
+        def __init__(self, recorder, queue, camera, registry, *args, **kwargs):
+            hw.post_log.append("coordinator.new")
+            hw.coordinator = self
+            self.args = (recorder, queue, camera, registry)
+
+    post_modules = {
+        "post.settings": {"load_settings": load_settings},
+        "post.developer": {"Developer": Developer},
+        "post.clips": {"ClipFinder": ClipFinder},
+        "post.queue": {"DevelopQueue": DevelopQueue},
+        "post.coordinator": {"Coordinator": Coordinator},
+    }
+    for name, attrs in post_modules.items():
+        module = types.ModuleType(name)
+        for attr, value in attrs.items():
+            setattr(module, attr, value)
+        monkeypatch.setitem(sys.modules, name, module)
 
     modules = {
         "control.camera_state": ("CameraState", Camera),
@@ -1188,7 +1467,7 @@ def test_main_creates_trigger_with_recorder_and_hold(app_module, hw):
     app_module.main(stopped())
 
     assert hw.trigger.recorder is hw.recorder
-    assert hw.trigger.hold_ms == 500
+    assert hw.trigger.hold_ms == 1500
 
 
 def test_main_hold_ms_from_binding(app_module, hw, tmp_path):
@@ -1197,10 +1476,10 @@ def test_main_hold_ms_from_binding(app_module, hw, tmp_path):
     assert hw.trigger.hold_ms == 250
 
 
-def test_main_hold_ms_defaults_to_500(app_module, hw, tmp_path):
+def test_main_hold_ms_defaults_to_1500(app_module, hw, tmp_path):
     app_module.main(stopped(), path = write_yaml(tmp_path, controls_data(hold = None)))
 
-    assert hw.trigger.hold_ms == 500
+    assert hw.trigger.hold_ms == 1500
 
 
 def test_main_state_callback_reaches_trigger(app_module, hw):
@@ -1252,9 +1531,9 @@ def test_main_wraps_display_in_async_display(app_module, hw, monkeypatch):
     captured = []
     real = app_module.MenuApp
 
-    def spy(controller, display, recorder = None):
+    def spy(controller, display, recorder = None, queue = None):
         captured.append((display, recorder))
-        return real(controller, display, recorder)
+        return real(controller, display, recorder, queue)
 
     monkeypatch.setattr(app_module, "MenuApp", spy)
     app_module.main(stopped())
@@ -1592,3 +1871,250 @@ def test_main_with_explicit_stop_leaves_handlers_alone(app_module, hw, monkeypat
     app_module.main(stopped())
 
     assert signals.calls == []
+
+
+@pytest.fixture
+def post_file(tmp_path):
+    path = tmp_path / "post.yaml"
+    path.write_text("media: /media/RAW\n")
+    return str(path)
+
+
+def test_main_builds_and_starts_queue_when_post_file_exists(app_module, hw, post_file):
+    app_module.main(stopped(), post_path = post_file)
+
+    assert hw.settings_path == post_file
+    assert hw.post_log[:5] == [
+        "settings.load",
+        "developer.new",
+        "developer.clear_partial",
+        "finder.new",
+        "queue.new",
+    ]
+    assert "queue.start" in hw.post_log
+    assert hw.post_log.index("queue.start") > hw.post_log.index("queue.new")
+    assert "coordinator.new" in hw.post_log
+
+
+def test_main_default_post_path_is_the_real_config(app_module, hw):
+    app_module.main(stopped())
+
+    assert hw.settings_path == "config/post.yaml"
+    assert hw.queue is not None
+
+
+def test_main_builds_developer_from_settings(app_module, hw, post_file):
+    app_module.main(stopped(), post_path = post_file)
+
+    assert hw.developer.settings is hw.settings
+
+
+def test_main_builds_finder_with_media_and_timeout(app_module, hw, post_file):
+    app_module.main(stopped(), post_path = post_file)
+
+    assert hw.finder.media == hw.settings.media
+    assert hw.finder.kwargs == {"timeout": 12.5}
+
+
+def test_main_builds_queue_with_finder_developer_and_workers(app_module, hw, post_file):
+    app_module.main(stopped(), post_path = post_file)
+
+    assert hw.queue.finder is hw.finder
+    assert hw.queue.developer is hw.developer
+    assert hw.queue.kwargs == {"workers": 3}
+
+
+def test_main_builds_coordinator_with_recorder_queue_camera_registry(app_module, hw, post_file):
+    app_module.main(stopped(), post_path = post_file)
+
+    recorder, queue, camera, registry = hw.coordinator.args
+    assert recorder is hw.recorder
+    assert queue is hw.queue
+    assert camera is hw.restorer_args[0]
+    assert registry is hw.restorer_args[1]
+
+
+def test_main_starts_queue_before_coordinator(app_module, hw, post_file):
+    app_module.main(stopped(), post_path = post_file)
+
+    assert hw.post_log.index("queue.start") < hw.post_log.index("coordinator.new")
+
+
+def test_main_does_not_build_post_when_file_is_missing(app_module, hw, tmp_path):
+    app_module.main(stopped(), post_path = str(tmp_path / "missing.yaml"))
+
+    assert hw.post_log == []
+    assert hw.queue is None
+    assert hw.coordinator is None
+
+
+def test_main_without_post_file_menu_has_no_queue(app_module, hw, tmp_path):
+    hw.pending = 5
+    app_module.main(stop_on_show(hw), post_path = str(tmp_path / "missing.yaml"))
+
+    assert hw.drawn == [["x0"]]
+    assert hw.views == [5]
+
+
+def test_main_without_post_file_still_closes_cleanly(app_module, hw, tmp_path):
+    app_module.main(stopped(), post_path = str(tmp_path / "missing.yaml"))
+
+    assert hw.log[-1] == "client.close"
+    assert "queue.close" not in hw.post_log
+
+
+def test_main_clears_partial_when_media_is_mounted(app_module, hw, post_file):
+    hw.mounted = True
+    app_module.main(stopped(), post_path = post_file)
+
+    assert hw.post_log.count("developer.clear_partial") == 1
+
+
+def test_main_checks_the_media_path_for_mount(app_module, hw, post_file, monkeypatch):
+    seen = []
+
+    def ismount(path):
+        seen.append(Path(path))
+        return True
+
+    monkeypatch.setattr(os.path, "ismount", ismount)
+    app_module.main(stopped(), post_path = post_file)
+
+    assert seen == [Path("/media/RAW")]
+
+
+def test_main_skips_clear_partial_when_media_is_not_mounted(app_module, hw, post_file):
+    hw.mounted = False
+    app_module.main(stopped(), post_path = post_file)
+
+    assert "developer.clear_partial" not in hw.post_log
+
+
+def test_main_warns_when_media_is_not_mounted(app_module, hw, post_file, caplog):
+    hw.mounted = False
+
+    with caplog.at_level(logging.WARNING):
+        app_module.main(stopped(), post_path = post_file)
+
+    assert any(r.levelno == logging.WARNING for r in caplog.records)
+
+
+def test_main_still_builds_queue_when_media_is_not_mounted(app_module, hw, post_file):
+    hw.mounted = False
+    app_module.main(stopped(), post_path = post_file)
+
+    assert "queue.start" in hw.post_log
+    assert "coordinator.new" in hw.post_log
+
+
+def test_main_passes_queue_to_menu_app(app_module, hw, post_file, monkeypatch):
+    real = app_module.MenuApp
+    created = []
+
+    class SpyApp(real):
+        def __init__(self, *args, **kwargs):
+            created.append((args, kwargs))
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(app_module, "MenuApp", SpyApp)
+    app_module.main(stopped(), post_path = post_file)
+
+    args, kwargs = created[0]
+    assert hw.queue in args or kwargs.get("queue") is hw.queue
+
+
+def test_main_registers_app_with_queue(app_module, hw, post_file):
+    app_module.main(stopped(), post_path = post_file)
+
+    assert len(hw.queue.listeners) == 1
+    assert callable(hw.queue.listeners[0])
+
+
+def test_main_shows_dev_status_when_jobs_pending(app_module, hw, post_file):
+    hw.pending = 2
+    app_module.main(stop_on_show(hw), post_path = post_file)
+
+    assert hw.drawn == [["DEV 2", "x0"]]
+    assert hw.selected == [(0, 1)]
+    assert hw.views == [4]
+
+
+def test_main_queue_change_redraws(app_module, hw, post_file):
+    stop = threading.Event()
+    seen = []
+
+    def hook():
+        seen.append(1)
+        if len(seen) == 1:
+            hw.pending = 3
+            threading.Thread(target = hw.queue.listeners[0], daemon = True).start()
+        if hw.drawn[-1][0] == "DEV 3":
+            stop.set()
+
+    hw.show_hook = hook
+    app_module.main(stop, post_path = post_file)
+
+    assert hw.drawn[-1] == ["DEV 3", "x0"]
+
+
+def test_main_ticks_redraw_while_jobs_pending(app_module, hw, post_file):
+    hw.pending = 1
+    app_module.main(CountingStop(3), post_path = post_file)
+
+    assert hw.views == [4, 4, 4, 4]
+
+
+def test_main_closes_queue_once(app_module, hw, post_file):
+    app_module.main(stopped(), post_path = post_file)
+
+    assert hw.post_log.count("queue.close") == 1
+
+
+def test_main_closes_queue_after_app_and_trigger_before_inputs(
+    app_module, hw, post_file, monkeypatch
+):
+    real = app_module.MenuApp
+
+    class LoggedApp(real):
+        def close(self):
+            hw.log.append("app.close")
+            super().close()
+
+    monkeypatch.setattr(app_module, "MenuApp", LoggedApp)
+    app_module.main(stopped(), post_path = post_file)
+
+    snapshot = hw.close_snapshot
+    assert "app.close" in snapshot
+    assert "trigger.close" in snapshot
+    for name in INPUT_CLOSES + ["display.clear", "display.close", "client.close"]:
+        assert name not in snapshot
+
+
+def test_main_closes_queue_before_inputs_display_and_client(app_module, hw, post_file):
+    app_module.main(stopped(), post_path = post_file)
+
+    assert hw.close_snapshot is not None
+    assert hw.close_snapshot[-1] != "client.close"
+    for name in INPUT_CLOSES + ["display.clear", "display.close", "client.close"]:
+        assert name in hw.log
+        assert name not in hw.close_snapshot
+
+
+def test_main_cleanup_continues_after_queue_close_error(app_module, hw, post_file, caplog):
+    hw.fail["queue.close"] = RuntimeError("close failed")
+
+    with caplog.at_level(logging.ERROR):
+        app_module.main(stopped(), post_path = post_file)
+
+    for name in INPUT_CLOSES + ["trigger.close", "display.clear", "display.close", "client.close"]:
+        assert name in hw.log
+    assert any(r.levelno >= logging.ERROR for r in caplog.records)
+
+
+def test_main_closes_started_queue_when_display_fails(app_module, hw, post_file):
+    hw.fail["display.new"] = RuntimeError("no display")
+
+    with pytest.raises(RuntimeError):
+        app_module.main(stopped(), post_path = post_file)
+
+    assert hw.post_log.count("queue.close") == 1

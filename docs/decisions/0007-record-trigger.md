@@ -1,6 +1,6 @@
 # 0007: Record trigger for photo and video
 
-Status: accepted, 2026-12-14
+Status: accepted, 2026-12-14. Hold time amended by ADR 0011 to 1500 ms.
 
 ## Context
 

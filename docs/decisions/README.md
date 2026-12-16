@@ -19,6 +19,7 @@ rather than an edit.
 | [0008](0008-private-test-redis.md) | A private Redis server for the tests |
 | [0009](0009-restore-last-values.md) | Restore the last values when the camera starts |
 | [0010](0010-white-balance-kelvin.md) | White balance in Kelvin through colour gains |
+| [0011](0011-photo-development.md) | Develop photos to JPEG with darktable in a background queue |
 
 Open decisions carried over from the project plan:
 

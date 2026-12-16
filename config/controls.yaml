@@ -19,4 +19,4 @@ bindings:
   - {from: menu_encoder, to: menu.rotate}
   - {from: menu_button, to: menu.press}
   - {from: oled, to: menu.display}
-  - {from: rec_button, to: recording.trigger, hold_ms: 500}
+  - {from: rec_button, to: recording.trigger, hold_ms: 1500}

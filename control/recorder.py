@@ -32,6 +32,7 @@ class Recorder:
         self._period = None
         self._timer = None
         self._photo_id = 0
+        self._photo_recorded = False
 
         try:
             if camera.get("is_recording"):
@@ -43,6 +44,10 @@ class Recorder:
     @property
     def state(self):
         return self._state
+
+    @property
+    def photo_recorded(self):
+        return self._photo_recorded
 
     def add_listener(self, callback):
         self._listeners.append(callback)
@@ -77,6 +82,7 @@ class Recorder:
                 return
 
             self._state = PHOTO
+            self._photo_recorded = False
             self._photo_id += 1
             self._phase = WAITING_STATS
             photo_id = self._photo_id
@@ -123,6 +129,7 @@ class Recorder:
                 self._phase = None
                 self._state = IDLE
             else:
+                self._photo_recorded = True
                 self._phase = RECORDING
                 delay = max(0, self._t0 + PHOTO_STOP_PERIODS * self._period - self.clock())
                 self._arm(delay, lambda: self._stop_photo(photo_id))

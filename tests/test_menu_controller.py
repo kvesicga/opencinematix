@@ -51,7 +51,7 @@ def test_browse_selects_first_row_initially(controller):
 def test_browse_has_exactly_the_menu_parameters(controller):
     lines, _ = controller.view()
 
-    assert lines == ["ISO", "SHUTTER", "FPS", "WB", "MODE"]
+    assert lines == ["ISO", "SHUTTER", "FPS", "WB", "LOOK", "MODE"]
 
 
 def test_browse_leaves_out_recording(controller):
@@ -78,7 +78,7 @@ def test_press_on_every_browse_entry_enters_edit(registry, camera):
 def test_rotate_in_browse_changes_selected_parameter(controller):
     controller.rotate(1)
 
-    assert controller.view() == (["ISO", "SHUTTER", "FPS", "WB", "MODE"], 1)
+    assert controller.view() == (["ISO", "SHUTTER", "FPS", "WB", "LOOK", "MODE"], 1)
 
 
 def test_press_in_browse_enters_edit_mode(controller):
@@ -134,7 +134,7 @@ def test_edit_white_balance_starts_on_auto_when_camera_says_auto(registry):
 
 
 def test_edit_shows_sensor_mode_names(controller):
-    controller.rotate(4)
+    controller.rotate(5)
     controller.press()
     lines, selected = controller.view()
 
@@ -179,7 +179,7 @@ def test_rotate_in_edit_writes_matching_kelvin_from_current(registry):
 
 
 def test_mode_does_not_write_while_turning(controller, camera):
-    controller.rotate(4)
+    controller.rotate(5)
     controller.press()
     controller.rotate(1)
 
@@ -187,7 +187,7 @@ def test_mode_does_not_write_while_turning(controller, camera):
 
 
 def test_mode_writes_only_on_confirm(controller, camera):
-    controller.rotate(4)
+    controller.rotate(5)
     controller.press()
     controller.rotate(4)
     controller.press()
@@ -196,7 +196,7 @@ def test_mode_writes_only_on_confirm(controller, camera):
 
 
 def test_mode_confirm_returns_to_browse(controller):
-    controller.rotate(4)
+    controller.rotate(5)
     controller.press()
     controller.press()
 
@@ -221,7 +221,7 @@ def test_press_in_edit_returns_to_correct_browse_position(controller):
 
 
 def test_view_without_capacity_returns_all_entries(controller):
-    assert len(controller.view()[0]) == 5
+    assert len(controller.view()[0]) == 6
 
 
 def test_view_none_capacity_matches_default(controller):
@@ -235,7 +235,7 @@ def test_browse_capacity_limits_line_count(controller):
 
 
 def test_browse_last_parameter_is_last_row_with_capacity(controller):
-    controller.rotate(4)
+    controller.rotate(5)
     lines, selected = controller.view(3)
 
     assert lines[selected] == "MODE"
@@ -333,3 +333,127 @@ def test_press_after_hidden_parameter_edits_the_right_one(hidden_registry, camer
     controller.press()
 
     assert controller.view()[0] == ["24", "25"]
+
+
+def look_ids():
+    with open("config/looks.yaml") as f:
+        return [entry["id"] for entry in yaml.safe_load(f)["looks"]]
+
+
+def look_labels():
+    with open("config/looks.yaml") as f:
+        return [entry["label"] for entry in yaml.safe_load(f)["looks"]]
+
+
+def open_look(registry, camera):
+    controller = MenuController(registry, camera)
+    controller.rotate(4)
+    controller.press()
+    return controller
+
+
+def test_browse_shows_look_label_after_wb(controller):
+    controller.rotate(4)
+    lines, selected = controller.view()
+
+    assert lines[selected] == "LOOK"
+    assert lines[selected - 1] == "WB"
+
+
+def test_edit_lists_look_labels(registry, camera):
+    controller = open_look(registry, camera)
+
+    assert controller.view()[0] == look_labels()
+    assert len(controller.view()[0]) == 55
+
+
+def test_edit_look_starts_on_current_camera_value(registry):
+    camera = FakeCamera(values = {"look": "vista_200"})
+    controller = open_look(registry, camera)
+    lines, selected = controller.view()
+
+    assert lines[selected] == "VISTA 200"
+    assert selected == look_ids().index("vista_200")
+
+
+def test_edit_look_starts_on_off_when_camera_says_off(registry):
+    camera = FakeCamera(values = {"look": "off"})
+    controller = open_look(registry, camera)
+
+    assert controller.view()[1] == 0
+
+
+def test_edit_look_starts_on_top_when_camera_has_no_value(registry, camera):
+    controller = open_look(registry, camera)
+
+    assert controller.view()[1] == 0
+
+
+def test_rotate_in_edit_writes_look_id_immediately(registry):
+    camera = FakeCamera(values = {"look": "off"})
+    controller = open_look(registry, camera)
+    controller.rotate(1)
+
+    assert camera.calls == [("look", "standard")]
+
+
+def test_rotate_in_edit_writes_id_not_label(registry):
+    camera = FakeCamera(values = {"look": "standard"})
+    controller = open_look(registry, camera)
+    controller.rotate(1)
+
+    assert camera.calls == [("look", "vista_100")]
+
+
+def test_look_press_writes_nothing_more(registry):
+    camera = FakeCamera(values = {"look": "off"})
+    controller = open_look(registry, camera)
+    controller.rotate(1)
+    controller.press()
+
+    assert camera.calls == [("look", "standard")]
+    assert controller.mode == "browse"
+
+
+LOOK_PARAMETERS = {
+    "iso": {"key": "iso", "type": "int", "values": [100, 200], "label": "ISO"},
+    "look": {"key": "look", "type": "look", "default": "standard", "live": True, "label": "LOOK"},
+}
+
+LOOKS = {
+    "looks": [
+        {"id": "off", "label": "OFF"},
+        {"id": "standard", "label": "STANDARD"},
+        {"id": "warm", "label": "WARM", "style": "pack|Warm"},
+    ],
+}
+
+
+@pytest.fixture
+def look_registry(tmp_path):
+    (tmp_path / "sensors").mkdir()
+    (tmp_path / "sensors" / "test.yaml").write_text(yaml.safe_dump(SENSOR))
+    config = {"sensor": "test", "parameters": LOOK_PARAMETERS}
+    path = tmp_path / "parameters.yaml"
+    path.write_text(yaml.safe_dump(config, sort_keys = False))
+    (tmp_path / "looks.yaml").write_text(yaml.safe_dump(LOOKS, sort_keys = False))
+    return ParameterRegistry(path)
+
+
+def test_edit_look_uses_looks_file_next_to_parameters(look_registry):
+    camera = FakeCamera(values = {"look": "warm"})
+    controller = MenuController(look_registry, camera)
+    controller.rotate(1)
+    controller.press()
+
+    assert controller.view() == (["OFF", "STANDARD", "WARM"], 2)
+
+
+def test_edit_look_custom_writes_id(look_registry):
+    camera = FakeCamera(values = {"look": "standard"})
+    controller = MenuController(look_registry, camera)
+    controller.rotate(1)
+    controller.press()
+    controller.rotate(1)
+
+    assert camera.calls == [("look", "warm")]
