@@ -15,7 +15,7 @@ The user wants three changes:
 - `standard` goes away. Without a style the JPEG simply follows the manual
   controls, so `off` now means a JPEG without a style. There is no longer
   a choice without a JPEG.
-- A new menu entry NOISE reduces the chroma noise of the JPEG.
+- A new menu entry NOISE FILTER reduces the chroma noise of the JPEG.
 
 Chroma noise is visible at ISO 800 indoors. The pixels are 1.55 um, and
 the noise is already in the DNG. Measured on a 4K DNG of the user, chroma
@@ -84,11 +84,15 @@ The filter runs in the worker thread. With one OpenCV thread it takes
 1.55 s, with two 1.35 s. One thread keeps all work in the worker thread
 at its nice level.
 
-HIGH for `off`, which has no style:
+Which levels:
 
-- **XMP sidecar per photo.** Needs a full XMP history.
-- **A base style that holds only denoiseprofile.** Fits the style import
-  that already exists.
+- **OFF, FAST, HIGH.** HIGH is darktable's denoiseprofile, through a
+  second style `<name> | NR` per film style plus a base style for `off`.
+- **OFF and ON.** ON is the guided filter.
+
+The first version had OFF, FAST and HIGH. On the hardware the user found
+FAST good enough and dropped HIGH. A plain ON / OFF needs a name that says
+what is switched, so the entry is called NOISE FILTER.
 
 ## Decision
 
@@ -104,28 +108,22 @@ default is `off`. A missing or unknown value counts as the default, so
 every recorded photo gives a JPEG. If reading the value fails, the photo
 is not developed and a warning is logged.
 
-### NOISE
+### NOISE FILTER
 
-A new menu parameter `noise`, type `choice`, Redis key `noise`, values
-`off`, `fast`, `high`, default `off`, `live: true`, label `NOISE`. The type
-`choice` takes string values and shows each in upper case. cinepi-raw
-ignores the key. The restorer resends it.
+A new menu parameter `noise_filter`, type `choice`, Redis key
+`noise_filter`, values `off`, `on`, default `off`, `live: true`, label
+`NOISE FILTER` (12 characters, the OLED fits 16). The type `choice` takes
+string values and shows each in upper case. cinepi-raw ignores the key.
+The restorer resends it.
 
-The coordinator reads `preset` and `noise` at the start of the photo. A
-missing or unknown `noise` counts as `off`. The job carries the style
-name and the noise level.
+The coordinator reads `preset` and `noise_filter` at the start of the
+photo. A missing or unknown `noise_filter` counts as `off`. The job
+carries the style name and a bool `noise_filter`.
 
-### HIGH
+There is no HIGH level and no `| NR` style. The style import is as in
+ADR 0011.
 
-The style import reads the preset "wavelets: chroma only" of
-`denoiseprofile` from the worker's `data.db` after init. For every
-imported style it writes a second style `<name> | NR` with the same items
-plus one `denoiseprofile` item, `num` one above the highest, empty
-`multi_name`, operation params and blend params from the preset. It also
-writes the style `opencinematix | NR` with only that item, used for `off`.
-A missing preset is logged and HIGH falls back to the style without NR.
-
-### FAST
+### Filter
 
 `post/chroma.py` holds the filter, a function that filters one JPEG file,
 and a command line entry `python3 -m post.chroma <in.jpg> <out.jpg>` for
@@ -142,14 +140,14 @@ Each develop worker thread sets its own nice level to `nice` at setup.
 darktable inherits it, so the darktable command no longer starts with
 `nice -n`. `ionice -c 3` stays.
 
-After a successful darktable run with noise `fast`, the worker filters the
+After a successful darktable run with the noise filter on, the worker filters the
 partial JPEG in place before it is moved. The filter writes a temp file
 and replaces the partial, keeping its file mode, EXIF and ICC profile. A
-failure is logged and the JPEG without FAST is kept. Pause and close do
+failure is logged and the unfiltered JPEG is kept. Pause and close do
 not interrupt a running filter, and send no signal to a darktable
 process that has already exited.
 
-`post.chroma`, and with it cv2, is imported at the first FAST photo, not
+`post.chroma`, and with it cv2, is imported at the first filtered photo, not
 at app start. If the import fails, the photo keeps its unfiltered JPEG.
 
 Radius, eps, scale and quality go in `config/post.yaml` under `chroma`.
@@ -158,17 +156,12 @@ Radius, eps, scale and quality go in `config/post.yaml` under `chroma`.
 
 `python3-opencv` from apt is a new dependency, about 4.6.0.
 
-FAST adds about 2.6 s per photo (read 0.45 s, filter 1.55 s, write
-0.65 s), HIGH about 12 to 17 s. Both are to
-be measured on the hardware. A series of photos at HIGH takes a long
-time to develop. Shots never wait.
+The noise filter adds about 2.6 s per photo (read 0.45 s, filter 1.55 s,
+write 0.65 s). Shots never wait. The user confirmed it on the hardware.
 
-FAST re-encodes the JPEG once more at quality 95.
+The filter re-encodes the JPEG once more at quality 95.
 
 Every photo now gives a JPEG. A user who wants DNG only has no menu
 choice for it. Removing `config/post.yaml` still turns development off.
 
-The import doubles the number of styles in each `data.db`. It runs at
-every start and takes a little longer.
-
-Old Redis values under `look` stay in Redis unused.
+Old Redis values under `look` and `noise` stay in Redis unused.
