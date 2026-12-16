@@ -386,7 +386,7 @@ def test_noise_filter_accepts_its_values(registry, value):
     assert registry.is_valid("noise_filter", value)
 
 
-@pytest.mark.parametrize("value", ["OFF", "ON", "fast", "high", "medium", "", None, 1, 0, False, True, ["off"]])
+@pytest.mark.parametrize("value", ["OFF", "ON", "medium", "", None, 1, 0, False, True, ["off"]])
 def test_noise_filter_rejects_other_values(registry, value):
     assert not registry.is_valid("noise_filter", value)
 

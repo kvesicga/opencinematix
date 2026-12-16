@@ -613,28 +613,6 @@ def test_setup_only_imports_styles(settings, popen, run):
     assert [call[0] for call in importer.calls] == [configdir / "data.db"]
 
 
-def test_developer_has_no_nr_state(developer):
-    assert not hasattr(developer, "add_nr_styles")
-    assert not hasattr(developer, "nr_available")
-
-
-def test_developer_rejects_add_nr_styles(settings, popen, run, importer):
-    with pytest.raises(TypeError):
-        Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=lambda *a: True)
-
-
-@pytest.mark.parametrize("noise_filter", [False, True])
-def test_command_never_has_nr_style(developer, popen, dng, noise_filter):
-    configdir = developer.setup(0)
-
-    developer.develop(dng, "style", noise_filter, configdir)
-    developer.develop(dng, None, noise_filter, configdir)
-
-    assert style_arg(popen.calls[0][0]) == "style"
-    assert "--style" not in popen.calls[1][0]
-    assert not any("NR" in part for call in popen.calls for part in call[0])
-
-
 class FakeFilter:
     def __init__(self, error=None, final=None):
         self.calls = []

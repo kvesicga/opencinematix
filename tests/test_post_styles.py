@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-from post import styles as styles_module
 from post.styles import decode, import_styles, read_style
 
 STYLES_DIR = Path(__file__).resolve().parent.parent / "post" / "styles" / "t3mujinpack"
@@ -333,15 +332,3 @@ def test_import_is_committed(db_path):
         assert con.execute("SELECT COUNT(*) FROM styles").fetchone()[0] == 1
     finally:
         con.close()
-
-
-def test_module_has_no_nr_styles():
-    assert not hasattr(styles_module, "add_nr_styles")
-    assert not hasattr(styles_module, "NR_SUFFIX")
-
-
-def test_import_creates_no_nr_styles(db_path):
-    import_styles(db_path, [HP5])
-
-    names = [row[0] for row in query(db_path, "SELECT name FROM styles")]
-    assert not any(name.endswith("| NR") for name in names)

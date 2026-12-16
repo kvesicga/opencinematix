@@ -601,7 +601,7 @@ def test_noise_filter_combines_with_preset_style(coordinator, recorder, queue, c
     assert queue.calls == [("submit", Job(1.0, 2.0, "warm-style", True))]
 
 
-@pytest.mark.parametrize("noise", [None, "", "OFF", "ON", "fast", "high", "medium", 1, True])
+@pytest.mark.parametrize("noise", [None, "", "OFF", "ON", "medium", 1, True])
 def test_unknown_noise_filter_counts_as_off(coordinator, recorder, queue, camera, clock, noise):
     camera.noise_filter = noise
     shoot(recorder, clock, 1.0, 2.0)

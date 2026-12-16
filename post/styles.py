@@ -66,4 +66,3 @@ def import_styles(db_path, paths):
     finally:
         con.close()
     return names
-
