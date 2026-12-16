@@ -21,13 +21,13 @@ class ParameterRegistry:
         self.packing = sensor_data["packing"]
         self.ct_curve = sensor_data.get("ct_curve")
 
-        self.looks = {}
-        if any(d["type"] == "look" for d in self.parameters.values()):
-            with open(Path(path).parent / "looks.yaml") as fl:
-                looks_data = yaml.safe_load(fl)
-            self.looks = {
+        self.presets = {}
+        if any(d["type"] == "preset" for d in self.parameters.values()):
+            with open(Path(path).parent / "presets.yaml") as fl:
+                presets_data = yaml.safe_load(fl)
+            self.presets = {
                 entry["id"]: {"label": entry["label"], "style": entry.get("style")}
-                for entry in looks_data["looks"]
+                for entry in presets_data["presets"]
             }
 
         self.names_by_key = {
@@ -50,8 +50,8 @@ class ParameterRegistry:
         if definition["type"] == "mode":
             return value in self.modes
 
-        if definition["type"] == "look":
-            return isinstance(value, str) and value in self.looks
+        if definition["type"] == "preset":
+            return isinstance(value, str) and value in self.presets
 
         if definition["type"] == "bool":
             return isinstance(value, bool)
@@ -71,7 +71,7 @@ class ParameterRegistry:
         if definition["type"] == "mode":
             return value
         
-        if definition["type"] == "look":
+        if definition["type"] == "preset":
             return str(value)
 
         if definition["type"] == "bool":
