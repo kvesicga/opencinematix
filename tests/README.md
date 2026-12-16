@@ -29,10 +29,10 @@ clients, so parallel runs and a running app do not interfere. See
 `test_cinepi_start.py` runs `scripts/cinepi-start.sh` with stub executables
 for `cinepi-raw` and `redis-cli`. It needs no camera and no Redis.
 
-`test_post_styles.py`, `test_post_clips.py`, `test_post_developer.py`,
+`test_post_styles.py`, `test_post_chroma.py`, `test_post_clips.py`, `test_post_developer.py`,
 `test_post_queue.py` and `test_post_coordinator.py` cover `post/` with fake
 processes, clocks and recorders. They need no darktable and no Redis.
-`test_parameters.py` and `test_menu_controller.py` cover the `preset` type,
+`test_parameters.py` and `test_menu_controller.py` cover the `preset` and `choice` types,
 `test_app.py` the `DEV n` row and the queue wiring in `main`.
 
 `tests/data/` holds recorded EC11 turns for `test_quadrature.py`.

@@ -4,18 +4,19 @@ Photo development with darktable. See
 [ADR 0011](../docs/decisions/0011-photo-development.md).
 
 Each photo is developed to a full size JPEG in a background queue, with the
-film look chosen in the menu. Video is never developed. Development never
+preset and noise reduction level chosen in the menu. Video is never developed. Development never
 blocks the next shot. Jobs are in memory only, so photos still waiting when
 the app stops stay DNG only.
 
 `ui/app.py` builds the queue and the coordinator only if `config/post.yaml`
-exists. darktable must be installed, see
+exists. darktable and `python3-opencv` must be installed, see
 [`docs/build-pi4.md`](../docs/build-pi4.md).
 
 | File | Content |
 | ---- | ------- |
 | `settings.py` | `load_settings` reads `config/post.yaml` into `PostSettings` |
-| `styles.py` | reads `.dtstyle` files and writes them into darktable's `data.db` |
+| `styles.py` | reads `.dtstyle` files and writes them into darktable's `data.db`, plus the `NR` styles |
+| `chroma.py` | guided chroma filter on OpenCV for `noise: fast` |
 | `clips.py` | `ClipFinder` finds the clip folder and DNG of a photo by time |
 | `developer.py` | `Developer` runs `darktable-cli` for one DNG |
 | `queue.py` | `DevelopQueue`, FIFO jobs on worker threads, pause and resume |
@@ -23,11 +24,12 @@ exists. darktable must be installed, see
 
 ## Flow
 
-- The coordinator notes the time and reads `look` from Redis when a photo
-  starts. When it ends, it submits a job with the start and end time and
-  the darktable style of that look. It submits only if
-  `Recorder.photo_recorded` is true. `off`, an unknown look or a photo that
-  never recorded gives no job.
+- The coordinator notes the time and reads `preset` and `noise` from Redis
+  when a photo starts. When it ends, it submits a job with the start and
+  end time, the darktable style of the preset and the noise level. It
+  submits only if `Recorder.photo_recorded` is true. An unknown or missing
+  preset counts as `off`, an unknown or missing noise as `off`. A photo
+  that never recorded gives no job.
 - A worker thread asks the finder for the clip folder whose name time lies
   between one second before the start and one second after the end. The
   earliest folder not handed out yet wins, ordered by time and clip number.
@@ -44,19 +46,35 @@ exists. darktable must be installed, see
   new job starts. The end of the video sends `SIGCONT`. This keeps the USB
   drive free for the DNG writer.
 
+## Noise reduction
+
+- `off`: none. `off` of the preset develops without a style.
+- `high`: darktable applies `<style> | NR`, or `opencinematix | NR` for the
+  preset `off`. Both are created at every start from darktable's
+  "wavelets: chroma only" preset of `denoiseprofile`. Costs about 12 to 17 s
+  per photo. If the preset is missing, it is logged and the style is used
+  without NR.
+- `fast`: after darktable, the worker thread filters the partial JPEG in
+  place with `chroma.py`, a guided filter with luma as guide, on OpenCV with
+  one thread. It runs at the nice level of the worker and cannot be paused.
+  Costs about 2.6 s per photo. A failure is logged and the JPEG is kept
+  unfiltered. Settings are in the `chroma:` block of `config/post.yaml`.
+
+Manual use: `python3 -m post.chroma in.jpg out.jpg`.
+
 ## Workers and styles
 
 Each worker has its own darktable config folder `<configdir>/w<n>`, since
 darktable locks `data.db`. `darktable-cli` reads styles only from `data.db`.
 At startup each worker folder is initialised if needed and all `.dtstyle`
-files of the styles folder are imported. A style of the same name is
-replaced, so the import can run at every start.
+files of the styles folder are imported, and the `NR` styles are written.
+A style of the same name is replaced, so the import can run at every start.
 
 ## styles/
 
 `styles/t3mujinpack/` holds the 53 film styles of
 [t3mujinpack](https://github.com/t3mujinpack/t3mujinpack) with its MIT
-licence in `LICENSE.txt`. The style names in `config/looks.yaml` must match
+licence in `LICENSE.txt`. The style names in `config/presets.yaml` must match
 the names in these files.
 
 ## Timing
