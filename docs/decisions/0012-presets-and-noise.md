@@ -101,7 +101,8 @@ HIGH for `off`, which has no style:
 
 The `standard` row is removed. `off` means darktable without a style. The
 default is `off`. A missing or unknown value counts as the default, so
-every recorded photo gives a JPEG.
+every recorded photo gives a JPEG. If reading the value fails, the photo
+is not developed and a warning is logged.
 
 ### NOISE
 
@@ -138,10 +139,18 @@ manual use. OpenCV runs with one thread.
 4. Write with PIL at JPEG quality 95, 4:4:4, with the EXIF of the input.
 
 Each develop worker thread sets its own nice level to `nice` at setup.
+darktable inherits it, so the darktable command no longer starts with
+`nice -n`. `ionice -c 3` stays.
+
 After a successful darktable run with noise `fast`, the worker filters the
-partial JPEG in place before it is moved. A failure is logged and the
-JPEG without FAST is kept. Pause and close do not interrupt a running
-filter.
+partial JPEG in place before it is moved. The filter writes a temp file
+and replaces the partial, keeping its file mode, EXIF and ICC profile. A
+failure is logged and the JPEG without FAST is kept. Pause and close do
+not interrupt a running filter, and send no signal to a darktable
+process that has already exited.
+
+`post.chroma`, and with it cv2, is imported at the first FAST photo, not
+at app start. If the import fails, the photo keeps its unfiltered JPEG.
 
 Radius, eps, scale and quality go in `config/post.yaml` under `chroma`.
 
