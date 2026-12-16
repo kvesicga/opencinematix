@@ -561,7 +561,7 @@ def test_process_started_while_paused_gets_sigstop_right_away(build, kill):
             entered.set()
             proceed.wait(WAIT)
 
-            return super().develop(dng, style, configdir, on_start)
+            return super().develop(dng, style, noise, configdir, on_start)
 
     queue, finder, developer = build(developer = SlowStart(hold = True))
     queue.submit(job(1))
