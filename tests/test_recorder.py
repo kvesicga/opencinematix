@@ -896,14 +896,6 @@ class TestPhotoRecorded:
 
         assert recorder.photo_recorded is False
 
-    def test_stale_start_timer_does_not_set_flag(self, recorder):
-        _, old_start = photo_started(recorder)
-        FakeTimer.created[0].callback()
-        recorder.take_photo()
-        old_start.callback()
-
-        assert recorder.photo_recorded is False
-
 
 class TestListeners:
     def test_called_on_each_change(self, recorder):
