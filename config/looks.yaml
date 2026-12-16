@@ -1,0 +1,64 @@
+# Looks for photo development, in menu order.
+#
+# id     value stored in Redis under the key of the look parameter
+# label  menu text, at most 15 characters
+# style  darktable style name, from post/styles. No style means no film look.
+#
+# off develops nothing. Video is never developed.
+
+looks:
+  - {id: "off", label: "OFF"}
+  - {id: standard, label: STANDARD}
+  - {id: vista_100, label: "VISTA 100", style: "t3mujinpack - Color Negative|Agfa Vista 100"}
+  - {id: vista_200, label: "VISTA 200", style: "t3mujinpack - Color Negative|Agfa Vista 200"}
+  - {id: vista_400, label: "VISTA 400", style: "t3mujinpack - Color Negative|Agfa Vista 400"}
+  - {id: cinestill_50d, label: "CINESTILL 50D", style: "t3mujinpack - Color Negative|CineStill 50D"}
+  - {id: cinestill_800t, label: "CINESTILL 800T", style: "t3mujinpack - Color Negative|CineStill 800T"}
+  - {id: pro_160c, label: "PRO 160C", style: "t3mujinpack - Color Negative|Fuji Pro 160C"}
+  - {id: pro_400h, label: "PRO 400H", style: "t3mujinpack - Color Negative|Fuji Pro 400H"}
+  - {id: pro_800z, label: "PRO 800Z", style: "t3mujinpack - Color Negative|Fuji Pro 800Z"}
+  - {id: superia_100, label: "SUPERIA 100", style: "t3mujinpack - Color Negative|Fuji Superia 100"}
+  - {id: superia_1600, label: "SUPERIA 1600", style: "t3mujinpack - Color Negative|Fuji Superia 1600"}
+  - {id: superia_200, label: "SUPERIA 200", style: "t3mujinpack - Color Negative|Fuji Superia 200"}
+  - {id: superia_400, label: "SUPERIA 400", style: "t3mujinpack - Color Negative|Fuji Superia 400"}
+  - {id: superia_800, label: "SUPERIA 800", style: "t3mujinpack - Color Negative|Fuji Superia 800"}
+  - {id: superia_hg_1600, label: "SUPERIA HG 1600", style: "t3mujinpack - Color Negative|Fuji Superia HG 1600"}
+  - {id: colorplus_200, label: "COLORPLUS 200", style: "t3mujinpack - Color Negative|Kodak ColorPlus 200"}
+  - {id: ektar_100, label: "EKTAR 100", style: "t3mujinpack - Color Negative|Kodak Ektar 100"}
+  - {id: gold_200, label: "GOLD 200", style: "t3mujinpack - Color Negative|Kodak Gold 200"}
+  - {id: portra_160, label: "PORTRA 160", style: "t3mujinpack - Color Negative|Kodak Portra 160"}
+  - {id: portra_160_nc, label: "PORTRA 160 NC", style: "t3mujinpack - Color Negative|Kodak Portra 160 NC"}
+  - {id: portra_160_vc, label: "PORTRA 160 VC", style: "t3mujinpack - Color Negative|Kodak Portra 160 VC"}
+  - {id: portra_400, label: "PORTRA 400", style: "t3mujinpack - Color Negative|Kodak Portra 400"}
+  - {id: portra_400_nc, label: "PORTRA 400 NC", style: "t3mujinpack - Color Negative|Kodak Portra 400 NC"}
+  - {id: portra_400_uc, label: "PORTRA 400 UC", style: "t3mujinpack - Color Negative|Kodak Portra 400 UC"}
+  - {id: portra_400_vc, label: "PORTRA 400 VC", style: "t3mujinpack - Color Negative|Kodak Portra 400 VC"}
+  - {id: portra_800, label: "PORTRA 800", style: "t3mujinpack - Color Negative|Kodak Portra 800"}
+  - {id: ultramax_400, label: "ULTRAMAX 400", style: "t3mujinpack - Color Negative|Kodak Ultra Max 400"}
+  - {id: astia_100f, label: "ASTIA 100F", style: "t3mujinpack - Color Slide|Fuji Astia 100F"}
+  - {id: fortia_sp_50, label: "FORTIA SP 50", style: "t3mujinpack - Color Slide|Fuji Fortia SP 50"}
+  - {id: provia_100f, label: "PROVIA 100F", style: "t3mujinpack - Color Slide|Fuji Provia 100F"}
+  - {id: provia_400f, label: "PROVIA 400F", style: "t3mujinpack - Color Slide|Fuji Provia 400F"}
+  - {id: provia_400x, label: "PROVIA 400X", style: "t3mujinpack - Color Slide|Fuji Provia 400X"}
+  - {id: sensia_100, label: "SENSIA 100", style: "t3mujinpack - Color Slide|Fuji Sensia 100"}
+  - {id: velvia_100, label: "VELVIA 100", style: "t3mujinpack - Color Slide|Fuji Velvia 100"}
+  - {id: velvia_50, label: "VELVIA 50", style: "t3mujinpack - Color Slide|Fuji Velvia 50"}
+  - {id: ekta_e100g, label: "EKTA E100G", style: "t3mujinpack - Color Slide|Kodak Ektachrome 100 G"}
+  - {id: ekta_e100gx, label: "EKTA E100GX", style: "t3mujinpack - Color Slide|Kodak Ektachrome 100 GX"}
+  - {id: ekta_e100vs, label: "EKTA E100VS", style: "t3mujinpack - Color Slide|Kodak Ektachrome 100 VS"}
+  - {id: elitechrome_400, label: "ELITECHROME 400", style: "t3mujinpack - Color Slide|Kodak Elite Chrome 400"}
+  - {id: kodachrome_200, label: "KODACHROME 200", style: "t3mujinpack - Color Slide|Kodak Kodakchrome 200"}
+  - {id: kodachrome_25, label: "KODACHROME 25", style: "t3mujinpack - Color Slide|Kodak Kodakchrome 25"}
+  - {id: kodachrome_64, label: "KODACHROME 64", style: "t3mujinpack - Color Slide|Kodak Kodakchrome 64"}
+  - {id: apx_100, label: "APX 100", style: "t3mujinpack - Black and White|AGFA APX 100"}
+  - {id: apx_25, label: "APX 25", style: "t3mujinpack - Black and White|AGFA APX 25"}
+  - {id: neopan_1600, label: "NEOPAN 1600", style: "t3mujinpack - Black and White|Fuji Neopan 1600"}
+  - {id: acros_100, label: "ACROS 100", style: "t3mujinpack - Black and White|Fuji Neopan Acros 100"}
+  - {id: delta_100, label: "DELTA 100", style: "t3mujinpack - Black and White|Ilford Delta 100"}
+  - {id: delta_3200, label: "DELTA 3200", style: "t3mujinpack - Black and White|Ilford Delta 3200"}
+  - {id: delta_400, label: "DELTA 400", style: "t3mujinpack - Black and White|Ilford Delta 400"}
+  - {id: fp4_125, label: "FP4 125", style: "t3mujinpack - Black and White|Ilford FP4 125"}
+  - {id: hp5_plus_400, label: "HP5 PLUS 400", style: "t3mujinpack - Black and White|Ilford HP5 Plus 400"}
+  - {id: xp2, label: "XP2", style: "t3mujinpack - Black and White|Ilford XP2"}
+  - {id: t_max_3200, label: "T-MAX 3200", style: "t3mujinpack - Black and White|Kodak T-Max 3200"}
+  - {id: tri_x_400, label: "TRI-X 400", style: "t3mujinpack - Black and White|Kodak Tri-X 400"}

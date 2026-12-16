@@ -1,0 +1,12 @@
+# Photo development with darktable. See docs/decisions/0011.
+# Video is never developed. Without this file nothing is developed.
+
+media: /media/RAW
+output: JPEG
+workers: 2
+nice: 10
+darktable: darktable-cli
+configdir: ~/.cache/opencinematix/darktable
+workflow: display-referred
+styles: post/styles
+dng_timeout_s: 30
