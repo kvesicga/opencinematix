@@ -53,6 +53,9 @@ class ParameterRegistry:
         if definition["type"] == "preset":
             return isinstance(value, str) and value in self.presets
 
+        if definition["type"] == "choice":
+            return isinstance(value, str) and value in definition["values"]
+
         if definition["type"] == "bool":
             return isinstance(value, bool)
 
@@ -73,6 +76,9 @@ class ParameterRegistry:
         
         if definition["type"] == "preset":
             return str(value)
+
+        if definition["type"] == "choice":
+            return value
 
         if definition["type"] == "bool":
             if value == "1":

@@ -57,7 +57,7 @@ class Developer:
         self.import_styles(configdir / "data.db", sorted(self.settings.styles.rglob("*.dtstyle")))
         return configdir
 
-    def develop(self, dng, style, configdir, on_start = None):
+    def develop(self, dng, style, noise, configdir, on_start = None):
         final = self.output_path(dng)
         partial = self.partial_dir / final.name
         self.partial_dir.mkdir(parents = True, exist_ok = True)

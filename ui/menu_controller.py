@@ -77,6 +77,9 @@ class MenuController:
         elif definition["type"] == "preset":
             self.edit_values = list(self.registry.presets.keys())
             labels = [self.registry.presets[v]["label"] for v in self.edit_values]
+        elif definition["type"] == "choice":
+            self.edit_values = list(definition["values"])
+            labels = [v.upper() for v in self.edit_values]
         elif definition["type"] == "white_balance":
             self.edit_values = list(definition["values"])
             labels = ["AUTO" if v == "auto" else f"{v}K" for v in self.edit_values]

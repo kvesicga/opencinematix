@@ -20,6 +20,7 @@ class Coordinator:
         self._state = recorder.state
         self._start = None
         self._preset = FAILED
+        self._noise = "off"
         self._lock = threading.Lock()
         if self._state == VIDEO:
             queue.pause()
@@ -39,9 +40,11 @@ class Coordinator:
             if previous == IDLE:
                 self._start = self.clock()
                 self._preset = self._read_preset()
+                self._noise = self._read_noise()
         elif state == VIDEO:
             self._start = None
             self._preset = FAILED
+            self._noise = "off"
             self.queue.pause()
         elif previous == PHOTO:
             self._submit()
@@ -55,11 +58,22 @@ class Coordinator:
             logger.warning("could not read preset, photo not developed", exc_info = True)
             return FAILED
 
+    def _read_noise(self):
+        try:
+            noise = self.camera.get("noise")
+        except Exception:
+            logger.warning("could not read noise, using off", exc_info = True)
+            return "off"
+        if isinstance(noise, str) and noise in self.registry.parameters["noise"]["values"]:
+            return noise
+        return "off"
+
     def _submit(self):
         start, self._start = self._start, None
         preset, self._preset = self._preset, FAILED
+        noise, self._noise = self._noise, "off"
         if start is None or not self.recorder.photo_recorded or preset is FAILED:
             return
         if preset not in self.registry.presets:
             preset = self.registry.parameters["preset"]["default"]
-        self.queue.submit(Job(start, self.clock(), self.registry.presets[preset]["style"]))
+        self.queue.submit(Job(start, self.clock(), self.registry.presets[preset]["style"], noise))
