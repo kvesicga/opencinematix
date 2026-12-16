@@ -29,6 +29,34 @@ def read_style(path):
     return Style(info.findtext("name"), info.findtext("description", ""), items)
 
 
+NR_PRESET = "wavelets: chroma only"
+NR_BASE = "opencinematix"
+NR_SUFFIX = " | NR"
+ITEM_COLUMNS = (
+    "num", "module", "operation", "op_params", "enabled",
+    "blendop_params", "blendop_version", "multi_priority", "multi_name",
+)
+
+
+def replace_style(con, name, description, items):
+    con.execute(
+        "DELETE FROM style_items WHERE styleid IN (SELECT id FROM styles WHERE name = ?)",
+        (name,),
+    )
+    con.execute("DELETE FROM styles WHERE name = ?", (name,))
+    cursor = con.execute(
+        "INSERT INTO styles (name, description, iop_list) VALUES (?, ?, NULL)",
+        (name, description),
+    )
+    for item in items:
+        con.execute(
+            "INSERT INTO style_items (styleid, num, module, operation, op_params, "
+            "enabled, blendop_params, blendop_version, multi_priority, multi_name) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (cursor.lastrowid, *(item[column] for column in ITEM_COLUMNS)),
+        )
+
+
 def import_styles(db_path, paths):
     names = []
     con = sqlite3.connect(db_path)
@@ -36,34 +64,57 @@ def import_styles(db_path, paths):
         with con:
             for path in paths:
                 style = read_style(path)
-                con.execute(
-                    "DELETE FROM style_items WHERE styleid IN (SELECT id FROM styles WHERE name = ?)",
-                    (style.name,),
-                )
-                con.execute("DELETE FROM styles WHERE name = ?", (style.name,))
-                cursor = con.execute(
-                    "INSERT INTO styles (name, description, iop_list) VALUES (?, ?, NULL)",
-                    (style.name, style.description),
-                )
-                for item in style.items:
-                    con.execute(
-                        "INSERT INTO style_items (styleid, num, module, operation, op_params, "
-                        "enabled, blendop_params, blendop_version, multi_priority, multi_name) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (
-                            cursor.lastrowid,
-                            item["num"],
-                            item["module"],
-                            item["operation"],
-                            item["op_params"],
-                            item["enabled"],
-                            item["blendop_params"],
-                            item["blendop_version"],
-                            item["multi_priority"],
-                            item["multi_name"],
-                        ),
-                    )
+                replace_style(con, style.name, style.description, style.items)
                 names.append(style.name)
     finally:
         con.close()
     return names
+
+
+def read_items(con, name):
+    rows = con.execute(
+        "SELECT " + ", ".join(ITEM_COLUMNS) + " FROM style_items "
+        "WHERE styleid = (SELECT id FROM styles WHERE name = ?) ORDER BY num",
+        (name,),
+    ).fetchall()
+    return [dict(zip(ITEM_COLUMNS, row)) for row in rows]
+
+
+def add_nr_styles(db_path, names):
+    con = sqlite3.connect(db_path)
+    try:
+        try:
+            preset = con.execute(
+                "SELECT op_version, op_params, enabled, blendop_params, blendop_version, "
+                "multi_priority FROM presets WHERE name = ? AND operation = 'denoiseprofile'",
+                (NR_PRESET,),
+            ).fetchone()
+        except sqlite3.OperationalError:
+            return False
+        if preset is None:
+            return False
+        version, op_params, enabled, blendop_params, blendop_version, priority = preset
+
+        def nr_item(num):
+            return {
+                "num": num,
+                "module": version,
+                "operation": "denoiseprofile",
+                "op_params": op_params,
+                "enabled": enabled,
+                "blendop_params": blendop_params,
+                "blendop_version": blendop_version,
+                "multi_priority": priority,
+                "multi_name": "",
+            }
+
+        with con:
+            for name in names:
+                items = read_items(con, name)
+                row = con.execute("SELECT description FROM styles WHERE name = ?", (name,)).fetchone()
+                num = max((item["num"] for item in items), default=-1) + 1
+                replace_style(con, name + NR_SUFFIX, row[0] if row else "", items + [nr_item(num)])
+            replace_style(con, NR_BASE + NR_SUFFIX, "", [nr_item(0)])
+    finally:
+        con.close()
+    return True

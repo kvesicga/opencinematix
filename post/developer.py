@@ -9,11 +9,14 @@ logger = logging.getLogger(__name__)
 
 
 class Developer:
-    def __init__(self, settings, popen = subprocess.Popen, run = subprocess.run, import_styles = styles_module.import_styles):
+    def __init__(self, settings, popen = subprocess.Popen, run = subprocess.run, import_styles = styles_module.import_styles,
+                 add_nr_styles = styles_module.add_nr_styles):
         self.settings = settings
         self.popen = popen
         self.run = run
         self.import_styles = import_styles
+        self.add_nr_styles = add_nr_styles
+        self.nr_available = {}
 
     @property
     def output_dir(self):
@@ -54,10 +57,16 @@ class Developer:
             except subprocess.TimeoutExpired:
                 logger.warning("darktable init timed out for worker %s", worker)
                 raise
-        self.import_styles(configdir / "data.db", sorted(self.settings.styles.rglob("*.dtstyle")))
+        names = self.import_styles(configdir / "data.db", sorted(self.settings.styles.rglob("*.dtstyle")))
+        self.nr_available[configdir] = bool(self.add_nr_styles(configdir / "data.db", names))
         return configdir
 
     def develop(self, dng, style, noise, configdir, on_start = None):
+        if noise == "high":
+            if self.nr_available.get(configdir):
+                style = f"{style or 'opencinematix'} | NR"
+            else:
+                logger.warning("no noise reduction style for %s, developing without", configdir)
         final = self.output_path(dng)
         partial = self.partial_dir / final.name
         self.partial_dir.mkdir(parents = True, exist_ok = True)
