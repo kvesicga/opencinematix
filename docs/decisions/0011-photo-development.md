@@ -169,15 +169,16 @@ so darktable keeps the full size of the DNG.
 - `close()` drops waiting jobs, terminates running ones and joins the
   workers. Dropped jobs are logged.
 
-A job carries the photo's start and end time and the look id chosen at the
-moment of the shot.
+A job carries the photo's start and end time and the darktable style of
+the look chosen at the moment of the shot, or no style for `standard`.
 
 ### Wiring
 
 `post/coordinator.py` listens to the recorder.
 
 - Idle to photo: note the wall-clock start time.
-- Photo to idle: submit a job unless the look is `off` or unknown.
+- Photo to idle: read the look, submit a job unless it is `off` or
+  unknown.
 - Photo to video, a failed photo stop: no job.
 - Any state to video: `pause()`. Video to idle: `resume()`.
 
