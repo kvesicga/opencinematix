@@ -38,6 +38,16 @@ both pipelines are still enabled at build time to match the reference config.
 Bookworm ships `libtiff.so.6` while the apps link `.so.5`. The
 `libtiff_compat` stage symlinks it.
 
+## darktable
+
+Photo development ([ADR 0011](decisions/0011-photo-development.md)) needs
+darktable 4.2.1 from the Bookworm archive, about 200 MB with its GTK
+libraries:
+
+```bash
+sudo apt install --no-install-recommends darktable
+```
+
 ## Preview requires a lores stream
 
 `cinepi_raw.cpp` feeds the preview from `app.LoresStream()`, and the automatic

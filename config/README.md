@@ -15,7 +15,7 @@ devices:
     config: {pin: 5, debounce_ms: 50}
 
 bindings:
-  - {from: rec_button, to: recording.trigger, hold_ms: 500}
+  - {from: rec_button, to: recording.trigger, hold_ms: 1500}
 ```
 
 A device has an `id`, a `driver` and an optional `config` that goes to the
@@ -30,7 +30,17 @@ clockwise). The targets are declared in `ui/app.py`.
 Other files:
 
 - `parameters.yaml`: the parameters of the menu and their Redis keys. See
-  [`core/`](../core/README.md).
+  [`core/`](../core/README.md). Type `look` takes its values from
+  `looks.yaml`. A value is valid if it is a known look id, and it is stored
+  as that id. cinepi-raw ignores the key.
+- `looks.yaml`: the looks in menu order. Each has an `id`, a `label` of at
+  most 15 characters and an optional darktable `style`. `off` develops
+  nothing, `standard` develops without a style, the rest are the styles in
+  `post/styles/`. It must sit next to `parameters.yaml`.
+- `post.yaml`: settings of photo development: `media`, `output`, `workers`,
+  `nice`, `darktable`, `configdir`, `workflow`, `styles` and `dng_timeout_s`.
+  If the file is missing, nothing is developed. See
+  [`post/`](../post/README.md).
 - `sensors/imx477.yaml`: sensor modes, packing, default mode and `ct_curve`.
   The curve is a flat list of Kelvin, red, blue triples, copied from the
   libcamera tuning file `imx477.json`. White balance uses it to compute colour
