@@ -17,8 +17,8 @@ def folder_name(offset = 0, frame = 0, clip = 0, cam = "cam0"):
     return f"CINEPI_{stamp(offset)}_F{frame:02d}_C{clip:05d}_{cam}"
 
 
-def make_clip(media, offset = 0, frame = 0, size = 100, dngs = None):
-    name = folder_name(offset, frame)
+def make_clip(media, offset = 0, frame = 0, size = 100, dngs = None, clip = 0):
+    name = folder_name(offset, frame, clip)
     path = media / name
     path.mkdir()
     for dng in dngs if dngs is not None else [f"{name}_000000001.dng"]:
@@ -65,19 +65,27 @@ def finder(media, world, timeout = 30.0, poll = 0.2):
 
 
 def test_parse_valid_name():
-    result = parse_folder(folder_name(0, 9))
+    result = parse_folder(folder_name(0, clip = 9))
     assert result == (BASE, 9)
 
 
-def test_parse_returns_seconds_and_frame_types():
-    seconds, frame = parse_folder(folder_name(5, 12))
+def test_parse_returns_seconds_and_clip_types():
+    seconds, clip = parse_folder(folder_name(5, clip = 12))
     assert seconds == BASE + 5
-    assert isinstance(frame, int)
-    assert frame == 12
+    assert isinstance(clip, int)
+    assert clip == 12
 
 
-def test_parse_other_camera_and_clip():
-    assert parse_folder(folder_name(0, 3, clip = 7, cam = "cam1")) == (BASE, 3)
+def test_parse_ignores_frame_and_other_camera():
+    assert parse_folder(folder_name(0, 3, clip = 7, cam = "cam1")) == (BASE, 7)
+
+
+def test_parse_real_hardware_names():
+    first = parse_folder("CINEPI_26-12-16_214114_F14_C00005_cam0")
+    second = parse_folder("CINEPI_26-12-16_214114_F00_C00006_cam0")
+    assert first == (second[0], 5)
+    assert second[1] == 6
+    assert first < second
 
 
 @pytest.mark.parametrize("name", [
@@ -116,7 +124,7 @@ def test_find_accepts_window_edges(media, world):
 def test_find_ignores_folders_outside_window(media, world):
     make_clip(media, -2)
     make_clip(media, 3)
-    inside = make_clip(media, 0, frame = 4)
+    inside = make_clip(media, 0, clip = 4)
     result = finder(media, world).find(BASE + 0.3, BASE + 0.8)
     assert result.parent == inside
 
@@ -142,24 +150,51 @@ def test_find_picks_earliest_by_seconds(media, world):
     assert result.parent == earlier
 
 
-def test_find_picks_earliest_by_frame_within_second(media, world):
-    make_clip(media, 0, frame = 12)
-    earlier = make_clip(media, 0, frame = 3)
-    make_clip(media, 0, frame = 20)
+def test_find_picks_earliest_by_clip_within_second(media, world):
+    make_clip(media, 0, frame = 1, clip = 12)
+    earlier = make_clip(media, 0, frame = 9, clip = 3)
+    make_clip(media, 0, frame = 0, clip = 20)
     result = finder(media, world).find(BASE, BASE + 0.5)
     assert result.parent == earlier
 
 
-def test_frame_ordering_is_numeric(media, world):
-    make_clip(media, 0, frame = 10)
-    earlier = make_clip(media, 0, frame = 9)
+def test_clip_ordering_is_numeric(media, world):
+    make_clip(media, 0, frame = 0, clip = 10)
+    earlier = make_clip(media, 0, frame = 5, clip = 9)
     result = finder(media, world).find(BASE, BASE + 0.5)
+    assert result.parent == earlier
+
+
+def test_find_ignores_frame_when_ordering(media, world):
+    later = make_clip(media, 0, frame = 0, clip = 6)
+    earlier = make_clip(media, 0, frame = 14, clip = 5)
+    f = finder(media, world)
+    assert f.find(BASE, BASE + 0.5).parent == earlier
+    assert f.find(BASE, BASE + 0.5).parent == later
+
+
+def test_find_orders_real_hardware_folders_by_clip(media, world):
+    first = media / "CINEPI_26-12-16_214114_F14_C00005_cam0"
+    second = media / "CINEPI_26-12-16_214114_F00_C00006_cam0"
+    for path in (second, first):
+        path.mkdir()
+        (path / f"{path.name}_000000001.dng").write_bytes(b"x" * 100)
+    start = time.mktime(time.strptime("26-12-16_214114", "%y-%m-%d_%H%M%S"))
+    f = finder(media, world)
+    assert f.find(start, start + 0.5).parent == first
+    assert f.find(start, start + 0.5).parent == second
+
+
+def test_earlier_second_wins_over_lower_clip_number(media, world):
+    make_clip(media, 1, frame = 0, clip = 1)
+    earlier = make_clip(media, 0, frame = 14, clip = 99)
+    result = finder(media, world).find(BASE, BASE + 1)
     assert result.parent == earlier
 
 
 def test_second_find_gets_next_folder_in_same_second(media, world):
-    first_clip = make_clip(media, 0, frame = 2)
-    second_clip = make_clip(media, 0, frame = 8)
+    first_clip = make_clip(media, 0, frame = 20, clip = 2)
+    second_clip = make_clip(media, 0, frame = 1, clip = 8)
     f = finder(media, world)
     first = f.find(BASE, BASE + 0.4)
     second = f.find(BASE + 0.5, BASE + 0.9)
@@ -181,8 +216,8 @@ def test_new_finder_does_not_share_claims(media, world):
 
 
 def test_folder_without_dng_is_claimed_after_timeout(media, world):
-    empty = make_clip(media, 0, frame = 1, dngs = [])
-    later = make_clip(media, 0, frame = 5)
+    empty = make_clip(media, 0, frame = 9, clip = 1, dngs = [])
+    later = make_clip(media, 0, frame = 0, clip = 5)
     f = finder(media, world, timeout = 2)
     assert f.find(BASE, BASE + 0.5) is None
     assert empty.exists()
@@ -195,7 +230,7 @@ def test_ignores_non_cinepi_entries_and_files(media, world):
     (media / "CINEPI_bad").mkdir()
     (media / "notes.txt").write_text("x")
     (media / folder_name(0, 1)).write_bytes(b"file, not a folder")
-    clip = make_clip(media, 0, frame = 6)
+    clip = make_clip(media, 0, clip = 6)
     result = finder(media, world).find(BASE, BASE + 0.5)
     assert result.parent == clip
 
@@ -322,8 +357,8 @@ def test_concurrent_finds_get_distinct_folders(media):
     for round_number in range(20):
         sub = media / f"round{round_number}"
         sub.mkdir()
-        make_clip(sub, 0, frame = 1)
-        make_clip(sub, 0, frame = 2)
+        make_clip(sub, 0, frame = 5, clip = 1)
+        make_clip(sub, 0, frame = 0, clip = 2)
         f = ClipFinder(sub, timeout = 5, poll = 0.0,
                        clock = lambda: 0.0, sleep = lambda s: time.sleep(0))
         barrier = threading.Barrier(2)
