@@ -1,45 +1,39 @@
 import argparse
 import sys
 
+import cv2
 import numpy as np
 from PIL import Image
 
-
-def box_mean(x, radius):
-    k = 2 * radius + 1
-    padded = np.pad(x, radius, mode = "edge")
-    table = np.cumsum(np.cumsum(padded, 0, dtype = np.float64), 1)
-    table = np.pad(table, ((1, 0), (1, 0)))
-    total = table[k:, k:] - table[:-k, k:] - table[k:, :-k] + table[:-k, :-k]
-    return (total / (k * k)).astype(np.float32)
-
-
-def upscale(plane, size):
-    resized = Image.fromarray(plane, mode = "F").resize(size, Image.BILINEAR)
-    return np.array(resized, dtype = np.float32)
+cv2.setNumThreads(2)
 
 
 def reduce_chroma(image, scale = 4, radius = 2, eps = 50.0):
-    y_img, cb_img, cr_img = image.convert("YCbCr").split()
-    y = np.asarray(y_img, dtype = np.float32)
-    guide = np.asarray(y_img.reduce(scale), dtype = np.float32)
-    mean_g = box_mean(guide, radius)
-    var_g = box_mean(guide * guide, radius) - mean_g * mean_g
-    denom = var_g + np.float32(eps)
+    ycc = cv2.cvtColor(np.asarray(image.convert("RGB")), cv2.COLOR_RGB2YCrCb)
+    height, width = ycc.shape[:2]
+    size = (max(1, width // scale), max(1, height // scale))
+    small = cv2.resize(ycc, size, interpolation = cv2.INTER_AREA).astype(np.float32)
+    kernel = (2 * radius + 1, 2 * radius + 1)
 
-    planes = []
-    for channel in (cb_img, cr_img):
-        small = np.asarray(channel.reduce(scale), dtype = np.float32)
-        mean_p = box_mean(small, radius)
-        cov = box_mean(guide * small, radius) - mean_g * mean_p
-        a = cov / denom
+    def mean(x):
+        return cv2.boxFilter(x, -1, kernel, borderType = cv2.BORDER_REPLICATE)
+
+    def upscale(x):
+        return cv2.resize(x, (width, height), interpolation = cv2.INTER_LINEAR)
+
+    guide = small[..., 0]
+    mean_g = mean(guide)
+    denom = mean(guide * guide) - mean_g * mean_g + np.float32(eps)
+    y = ycc[..., 0].astype(np.float32)
+    out = ycc.copy()
+    for channel in (1, 2):
+        plane = small[..., channel]
+        mean_p = mean(plane)
+        a = (mean(guide * plane) - mean_g * mean_p) / denom
         b = mean_p - a * mean_g
-        out = upscale(box_mean(a, radius), image.size)
-        out *= y
-        out += upscale(box_mean(b, radius), image.size)
-        np.clip(out, 0, 255, out = out)
-        planes.append(Image.fromarray(out.astype(np.uint8), "L"))
-    return Image.merge("YCbCr", (y_img, *planes)).convert("RGB")
+        chroma = cv2.multiply(upscale(mean(a)), y) + upscale(mean(b))
+        out[..., channel] = np.clip(chroma, 0, 255).astype(np.uint8)
+    return Image.fromarray(cv2.cvtColor(out, cv2.COLOR_YCrCb2RGB), "RGB")
 
 
 def main(argv = None):
