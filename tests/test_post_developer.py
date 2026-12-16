@@ -309,11 +309,24 @@ def test_setup_initialises_when_db_missing(developer, settings, run):
     ]
     assert kwargs["stdout"] == subprocess.DEVNULL
     assert kwargs["stderr"] == subprocess.DEVNULL
+    assert kwargs["timeout"] == 60
 
 
 def test_setup_ignores_init_return_code(developer, importer):
     developer.setup(0)
     assert len(importer.calls) == 1
+
+
+def test_setup_init_timeout_is_logged_and_raised(settings, popen, importer, caplog):
+    def run(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs.get("timeout", 60))
+
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer)
+    with caplog.at_level("WARNING"):
+        with pytest.raises(subprocess.TimeoutExpired):
+            developer.setup(0)
+    assert any(r.levelno >= 30 for r in caplog.records)
+    assert importer.calls == []
 
 
 def test_setup_skips_init_when_db_exists(developer, settings, run):

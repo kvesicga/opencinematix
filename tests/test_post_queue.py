@@ -701,3 +701,87 @@ def test_listener_not_called_for_ignored_submit_after_close(build):
     queue.submit(job(1))
 
     assert seen == []
+
+
+class RaisingKill(FakeKill):
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
+
+    def __call__(self, pid, sig):
+        super().__call__(pid, sig)
+        raise self.error
+
+
+def build_raising(made, error):
+    queues, developers = made
+    kill = RaisingKill(error)
+    developer = FakeDeveloper(hold = True)
+    queue = DevelopQueue(FakeFinder(), developer, workers = 1, kill = kill)
+    queues.append(queue)
+    developers.append(developer)
+    queue.start()
+    queue.submit(job(1))
+    assert wait_for(lambda: developer.started == [1])
+
+    return queue, developer, kill
+
+
+def problems(caplog):
+    return [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_pause_ignores_process_lookup_error(made, caplog):
+    queue, developer, kill = build_raising(made, ProcessLookupError())
+
+    with caplog.at_level(logging.DEBUG):
+        queue.pause()
+
+    assert kill.sent(signal.SIGSTOP) == [developer.processes[1].pid]
+    assert problems(caplog) == []
+
+
+def test_resume_ignores_process_lookup_error(made, caplog):
+    queue, developer, kill = build_raising(made, ProcessLookupError())
+
+    with caplog.at_level(logging.DEBUG):
+        queue.pause()
+        queue.resume()
+
+    assert kill.sent(signal.SIGCONT) == [developer.processes[1].pid]
+    assert problems(caplog) == []
+
+
+def test_close_ignores_process_lookup_error(made, caplog):
+    queue, developer, kill = build_raising(made, ProcessLookupError())
+
+    with caplog.at_level(logging.DEBUG):
+        queue.close(timeout = 0.2)
+
+    assert kill.sent(signal.SIGTERM) == [developer.processes[1].pid]
+    assert kill.sent(signal.SIGCONT) == [developer.processes[1].pid]
+    assert problems(caplog) == []
+
+
+def test_queue_keeps_working_after_process_lookup_error(made, caplog):
+    queue, developer, kill = build_raising(made, ProcessLookupError())
+
+    with caplog.at_level(logging.DEBUG):
+        queue.pause()
+        queue.resume()
+        developer.release.set()
+        queue.submit(job(2))
+        assert wait_for(lambda: developer.finished == [1, 2])
+
+    assert wait_for(lambda: queue.pending() == 0)
+    assert problems(caplog) == []
+
+
+def test_other_kill_errors_are_still_logged(made, caplog):
+    queue, developer, kill = build_raising(made, PermissionError("denied"))
+
+    with caplog.at_level(logging.DEBUG):
+        queue.pause()
+        queue.resume()
+
+    assert len([r for r in problems(caplog) if r.levelno >= logging.ERROR]) == 2
