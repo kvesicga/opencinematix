@@ -13,7 +13,7 @@ TARGETS = {
     "recording.trigger": ("TwoState", False),
 }
 
-DEFAULT_HOLD_MS = 500
+DEFAULT_HOLD_MS = 1500
 TICK_SECONDS = 0.25
 
 
