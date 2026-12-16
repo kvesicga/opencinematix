@@ -113,8 +113,16 @@ def test_real_controls_file_loads(app_module):
         "menu.rotate": {"device": "menu_encoder", "options": {}},
         "menu.press": {"device": "menu_button", "options": {}},
         "menu.display": {"device": "oled", "options": {}},
-        "recording.trigger": {"device": "rec_button", "options": {"hold_ms": 500}},
+        "recording.trigger": {"device": "rec_button", "options": {"hold_ms": 1500}},
     }
+
+
+def test_real_controls_record_hold_is_1500_ms(app_module):
+    from core.hal.bindings import load_controls
+
+    controls = load_controls(CONFIG, app_module.TARGETS)
+
+    assert controls.bindings["recording.trigger"]["options"]["hold_ms"] == 1500
 
 
 def test_real_controls_values_have_expected_types(app_module):
@@ -1197,10 +1205,10 @@ def test_main_hold_ms_from_binding(app_module, hw, tmp_path):
     assert hw.trigger.hold_ms == 250
 
 
-def test_main_hold_ms_defaults_to_500(app_module, hw, tmp_path):
+def test_main_hold_ms_defaults_to_1500(app_module, hw, tmp_path):
     app_module.main(stopped(), path = write_yaml(tmp_path, controls_data(hold = None)))
 
-    assert hw.trigger.hold_ms == 500
+    assert hw.trigger.hold_ms == 1500
 
 
 def test_main_state_callback_reaches_trigger(app_module, hw):
