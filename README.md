@@ -149,7 +149,7 @@ Working: the build of cinepi-raw for Pi 4 and IMX477, the Redis client and
 camera state, and the OLED menu with encoder and menu button. The record
 button takes photos and videos. The last values and sensor mode are restored
 at start. Photos are developed to JPEG with darktable in a background queue,
-with a preset and a noise reduction level chosen in the menu.
+with a preset and a noise filter setting chosen in the menu.
 
 Not started: systemd services, hardware design files and measurements.
 
@@ -179,8 +179,8 @@ sudo apt install --no-install-recommends darktable python3-opencv
 ```
 
 Each recorded photo is developed to a JPEG in `/media/RAW/JPEG`. The `PRESET`
-menu entry picks a film style, `OFF` develops without one. The `NOISE` entry
-reduces chroma noise (`OFF`, `FAST`, `HIGH`). See [`post/`](post/README.md). Without
+menu entry picks a film style, `OFF` develops without one. The `NOISE FILTER` entry
+reduces chroma noise (`OFF`, `ON`). See [`post/`](post/README.md). Without
 `config/post.yaml` nothing is developed.
 
 When the first frame stats arrive, the menu sends its last values to the

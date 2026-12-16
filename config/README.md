@@ -33,14 +33,14 @@ Other files:
   [`core/`](../core/README.md). Type `preset` takes its values from
   `presets.yaml`. A value is valid if it is a known preset id, and it is
   stored as that id. Type `choice` takes the string `values` and shows them
-  in upper case. cinepi-raw ignores the keys `preset` and `noise`.
+  in upper case. cinepi-raw ignores the keys `preset` and `noise_filter`.
 - `presets.yaml`: the presets in menu order under the key `presets`. Each has
   an `id`, a `label` of at most 15 characters and an optional darktable
   `style`. `off` develops without a style, the rest are the styles in
   `post/styles/`. It must sit next to `parameters.yaml`.
 - `post.yaml`: settings of photo development: `media`, `output`, `workers`,
   `nice`, `darktable`, `configdir`, `workflow`, `styles`, `dng_timeout_s` and `chroma`
-  (`scale`, `radius`, `eps`, `quality` of the FAST noise filter).
+  (`scale`, `radius`, `eps`, `quality` of the noise filter).
   If the file is missing, nothing is developed. See
   [`post/`](../post/README.md).
 - `sensors/imx477.yaml`: sensor modes, packing, default mode and `ct_curve`.

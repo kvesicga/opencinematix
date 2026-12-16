@@ -4,7 +4,7 @@ Photo development with darktable. See
 [ADR 0011](../docs/decisions/0011-photo-development.md).
 
 Each photo is developed to a full size JPEG in a background queue, with the
-preset and noise reduction level chosen in the menu. Video is never developed. Development never
+preset and noise filter setting chosen in the menu. Video is never developed. Development never
 blocks the next shot. Jobs are in memory only, so photos still waiting when
 the app stops stay DNG only.
 
@@ -15,8 +15,8 @@ exists. darktable and `python3-opencv` must be installed, see
 | File | Content |
 | ---- | ------- |
 | `settings.py` | `load_settings` reads `config/post.yaml` into `PostSettings` |
-| `styles.py` | reads `.dtstyle` files and writes them into darktable's `data.db`, plus the `NR` styles |
-| `chroma.py` | guided chroma filter on OpenCV for `noise: fast` |
+| `styles.py` | reads `.dtstyle` files and writes them into darktable's `data.db` |
+| `chroma.py` | guided chroma filter on OpenCV for `noise_filter: on` |
 | `clips.py` | `ClipFinder` finds the clip folder and DNG of a photo by time |
 | `developer.py` | `Developer` runs `darktable-cli` for one DNG |
 | `queue.py` | `DevelopQueue`, FIFO jobs on worker threads, pause and resume |
@@ -24,11 +24,11 @@ exists. darktable and `python3-opencv` must be installed, see
 
 ## Flow
 
-- The coordinator notes the time and reads `preset` and `noise` from Redis
+- The coordinator notes the time and reads `preset` and `noise_filter` from Redis
   when a photo starts. When it ends, it submits a job with the start and
-  end time, the darktable style of the preset and the noise level. It
+  end time, the darktable style of the preset and the noise filter flag. It
   submits only if `Recorder.photo_recorded` is true. An unknown or missing
-  preset counts as `off`, an unknown or missing noise as `off`. A photo
+  preset counts as `off`, an unknown or missing noise filter as `off`. A photo
   that never recorded gives no job.
 - A worker thread asks the finder for the clip folder whose name time lies
   between one second before the start and one second after the end. The
@@ -49,22 +49,18 @@ exists. darktable and `python3-opencv` must be installed, see
   drive free for the DNG writer. Processes that have already exited get no
   signal, on pause and on close.
 
-## Noise reduction
+## Noise filter
 
-- `off`: none. `off` of the preset develops without a style.
-- `high`: darktable applies `<style> | NR`, or `opencinematix | NR` for the
-  preset `off`. Both are created at every start from darktable's
-  "wavelets: chroma only" preset of `denoiseprofile`. Costs about 12 to 17 s
-  per photo. If the preset is missing, it is logged and the style is used
-  without NR.
-- `fast`: after darktable, the worker thread filters the partial JPEG in
-  place with `chroma.py`, a guided filter with luma as guide, on OpenCV with
-  one thread. It runs at the nice level of the worker and cannot be paused.
-  The filtered JPEG keeps the file mode, EXIF and ICC profile.
-  Costs about 2.6 s per photo. A failure is logged and the JPEG is kept
-  unfiltered. Settings are in the `chroma:` block of `config/post.yaml`.
-  `post.chroma` and cv2 are imported at the first `fast` photo, not at app
-  start. If the import fails, the photo keeps its unfiltered JPEG.
+`noise_filter` is `off` or `on`. `off` does nothing.
+
+`on`: after darktable, the worker thread filters the partial JPEG in
+place with `chroma.py`, a guided filter with luma as guide, on OpenCV with
+one thread. It runs at the nice level of the worker and cannot be paused.
+The filtered JPEG keeps the file mode, EXIF and ICC profile.
+Costs about 2.6 s per photo. A failure is logged and the JPEG is kept
+unfiltered. Settings are in the `chroma:` block of `config/post.yaml`.
+`post.chroma` and cv2 are imported at the first filtered photo, not at app
+start. If the import fails, the photo keeps its unfiltered JPEG.
 
 Manual use: `python3 -m post.chroma in.jpg out.jpg`.
 
@@ -73,7 +69,7 @@ Manual use: `python3 -m post.chroma in.jpg out.jpg`.
 Each worker has its own darktable config folder `<configdir>/w<n>`, since
 darktable locks `data.db`. `darktable-cli` reads styles only from `data.db`.
 At startup each worker folder is initialised if needed and all `.dtstyle`
-files of the styles folder are imported, and the `NR` styles are written.
+files of the styles folder are imported.
 A style of the same name is replaced, so the import can run at every start.
 
 ## styles/
