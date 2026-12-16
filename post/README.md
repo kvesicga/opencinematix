@@ -23,13 +23,15 @@ exists. darktable must be installed, see
 
 ## Flow
 
-- The coordinator notes the time when a photo starts. When it ends, it reads
-  `look` from Redis and submits a job with the start and end time and the
-  darktable style of that look. `off`, an unknown look or a failed photo
-  gives no job.
+- The coordinator notes the time and reads `look` from Redis when a photo
+  starts. When it ends, it submits a job with the start and end time and
+  the darktable style of that look. It submits only if
+  `Recorder.photo_recorded` is true. `off`, an unknown look or a photo that
+  never recorded gives no job.
 - A worker thread asks the finder for the clip folder whose name time lies
   between one second before the start and one second after the end. The
-  earliest folder not handed out yet wins. The DNG counts as ready when its
+  earliest folder not handed out yet wins, ordered by time and clip number.
+  The frame number in the name is not used, since cinepi-raw rounds it. The DNG counts as ready when its
   size is above zero and unchanged over two polls 0.2 s apart. After
   `dng_timeout_s` the photo is skipped with a warning.
 - The developer runs `nice`, `ionice -c 3` and `darktable-cli` with the

@@ -187,6 +187,9 @@ change, outside its lock.
   written, a warning is logged and the state returns to `idle`.
 - If the start write fails, the state returns to `idle` and no stop is
   scheduled.
+- `photo_recorded` is true once the last photo set `is_recording`. It is
+  reset by `take_photo()`. Photo development uses it to skip photos that
+  never recorded.
 - If the stop write fails, the state becomes `video`, so the next press
   stops the take.
 - A call that makes no sense in the current state is ignored. If the camera
