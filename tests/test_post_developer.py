@@ -86,16 +86,6 @@ class FakeImport:
         return list(self.names)
 
 
-class FakeNR:
-    def __init__(self, result=True):
-        self.calls = []
-        self.result = result
-
-    def __call__(self, db_path, names):
-        self.calls.append((db_path, list(names)))
-        return self.result
-
-
 @pytest.fixture
 def styles_dir(tmp_path):
     root = tmp_path / "styles"
@@ -140,13 +130,8 @@ def importer():
 
 
 @pytest.fixture
-def nr():
-    return FakeNR()
-
-
-@pytest.fixture
-def developer(settings, popen, run, importer, nr):
-    return Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr)
+def developer(settings, popen, run, importer):
+    return Developer(settings, popen=popen, run=run, import_styles=importer)
 
 
 @pytest.fixture
@@ -313,11 +298,11 @@ def test_command_keeps_full_resolution(developer, dng, tmp_path):
     assert "--height" not in command
 
 
-def test_command_uses_settings(settings, popen, run, importer, nr, dng, tmp_path):
+def test_command_uses_settings(settings, popen, run, importer, dng, tmp_path):
     changed = dataclasses.replace(
         settings, nice=7, darktable="dt", workflow="scene-referred"
     )
-    developer = Developer(changed, popen=popen, run=run, import_styles=importer, add_nr_styles=nr)
+    developer = Developer(changed, popen=popen, run=run, import_styles=importer)
     command = developer.command(dng, tmp_path / "p.jpg", None, tmp_path)
     assert command[:5] == ["ionice", "-c", "3", "dt", str(dng)]
     assert "nice" not in command
@@ -355,11 +340,11 @@ def test_setup_ignores_init_return_code(developer, importer):
     assert len(importer.calls) == 1
 
 
-def test_setup_init_timeout_is_logged_and_raised(settings, popen, importer, nr, caplog):
+def test_setup_init_timeout_is_logged_and_raised(settings, popen, importer, caplog):
     def run(args, **kwargs):
         raise subprocess.TimeoutExpired(args, kwargs.get("timeout", 60))
 
-    developer = Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr)
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer)
     with caplog.at_level("WARNING"):
         with pytest.raises(subprocess.TimeoutExpired):
             developer.setup(0)
@@ -407,7 +392,7 @@ def test_setup_imports_even_when_db_exists(developer, settings, importer):
     assert len(importer.calls) == 1
 
 
-def test_setup_imports_after_init(settings, popen, nr, styles_dir):
+def test_setup_imports_after_init(settings, popen, styles_dir):
     order = []
     run = FakeRun(on_call=lambda: order.append("init"))
 
@@ -415,15 +400,15 @@ def test_setup_imports_after_init(settings, popen, nr, styles_dir):
         order.append("import")
         return []
 
-    Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr).setup(0)
+    Developer(settings, popen=popen, run=run, import_styles=importer).setup(0)
     assert order == ["init", "import"]
 
 
-def test_setup_with_no_styles(settings, popen, run, importer, nr, tmp_path):
+def test_setup_with_no_styles(settings, popen, run, importer, tmp_path):
     empty = tmp_path / "empty"
     empty.mkdir()
     changed = dataclasses.replace(settings, styles=empty)
-    Developer(changed, popen=popen, run=run, import_styles=importer, add_nr_styles=nr).setup(0)
+    Developer(changed, popen=popen, run=run, import_styles=importer).setup(0)
     assert importer.calls[0][1] == []
 
 
@@ -547,17 +532,17 @@ def test_develop_without_on_start(developer, dng, tmp_path):
     assert developer.develop(dng, "style", "off", tmp_path) is None
 
 
-def test_develop_popen_oserror(settings, run, importer, nr, dng, tmp_path):
+def test_develop_popen_oserror(settings, run, importer, dng, tmp_path):
     popen = FakePopen(error=OSError("no such file"))
-    developer = Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr)
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer)
     called = []
     assert developer.develop(dng, "style", "off", tmp_path, on_start=called.append) is None
     assert called == []
 
 
-def test_develop_popen_oserror_leaves_no_partial(settings, run, importer, nr, dng, tmp_path):
+def test_develop_popen_oserror_leaves_no_partial(settings, run, importer, dng, tmp_path):
     popen = FakePopen(error=FileNotFoundError("darktable-cli"))
-    developer = Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr)
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer)
     developer.clear_partial()
     (developer.partial_dir / "clip_0001.jpg").write_bytes(b"stale")
     assert developer.develop(dng, "style", "off", tmp_path) is None
@@ -601,146 +586,53 @@ def test_clear_partial_is_repeatable(developer):
     assert developer.partial_dir.is_dir()
 
 
-@pytest.mark.parametrize("noise", ["off", "fast"])
-def test_develop_command_is_unchanged_for_off_and_fast(developer, popen, dng, tmp_path, noise):
+@pytest.mark.parametrize("noise_filter", [False, True])
+def test_develop_command_is_the_same_with_and_without_filter(developer, popen, dng, tmp_path, noise_filter):
     configdir = tmp_path / "cfg"
-    developer.develop(dng, "style", noise, configdir)
+    developer.develop(dng, "style", noise_filter, configdir)
     command = popen.calls[0][0]
     partial = developer.partial_dir / "clip_0001.jpg"
 
     assert command == developer.command(dng, partial, "style", configdir)
 
 
-def test_develop_accepts_noise_as_third_positional(developer, popen, dng, tmp_path):
-    developer.develop(dng, None, "fast", tmp_path, on_start = None)
+def test_develop_accepts_noise_filter_as_third_positional(developer, popen, dng, tmp_path):
+    developer.develop(dng, None, True, tmp_path, on_start = None)
 
 
 def style_arg(command):
     return command[command.index("--style") + 1] if "--style" in command else None
 
 
-def test_setup_calls_add_nr_styles_with_imported_names(settings, popen, run, nr):
+def test_setup_only_imports_styles(settings, popen, run):
     importer = FakeImport(names=["s1", "s2"])
-    developer = Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr)
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer)
 
     configdir = developer.setup(0)
 
-    assert nr.calls == [(configdir / "data.db", ["s1", "s2"])]
+    assert [call[0] for call in importer.calls] == [configdir / "data.db"]
 
 
-def test_setup_calls_add_nr_styles_after_import(settings, popen, run, styles_dir):
-    order = []
-
-    def importer(db_path, paths):
-        order.append("import")
-        return ["s"]
-
-    def nr(db_path, names):
-        order.append("nr")
-        return True
-
-    Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr).setup(0)
-
-    assert order == ["import", "nr"]
+def test_developer_has_no_nr_state(developer):
+    assert not hasattr(developer, "add_nr_styles")
+    assert not hasattr(developer, "nr_available")
 
 
-def test_high_uses_nr_style(settings, popen, run, dng, tmp_path):
-    importer = FakeImport(names=["style"])
-    developer = Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=FakeNR(True))
+def test_developer_rejects_add_nr_styles(settings, popen, run, importer):
+    with pytest.raises(TypeError):
+        Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=lambda *a: True)
+
+
+@pytest.mark.parametrize("noise_filter", [False, True])
+def test_command_never_has_nr_style(developer, popen, dng, noise_filter):
     configdir = developer.setup(0)
 
-    developer.develop(dng, "style", "high", configdir)
-
-    assert style_arg(popen.calls[0][0]) == "style | NR"
-
-
-def test_high_without_style_uses_base_nr_style(developer, popen, dng):
-    configdir = developer.setup(0)
-
-    developer.develop(dng, None, "high", configdir)
-
-    assert style_arg(popen.calls[0][0]) == "opencinematix | NR"
-
-
-def test_high_command_differs_only_in_style(developer, popen, dng):
-    configdir = developer.setup(0)
-    partial = developer.partial_dir / "clip_0001.jpg"
-
-    developer.develop(dng, "style", "high", configdir)
-
-    assert popen.calls[0][0] == developer.command(dng, partial, "style | NR", configdir)
-
-
-@pytest.mark.parametrize("noise", ["off", "fast"])
-def test_off_and_fast_ignore_nr_style(developer, popen, dng, noise):
-    configdir = developer.setup(0)
-    partial = developer.partial_dir / "clip_0001.jpg"
-
-    developer.develop(dng, "style", noise, configdir)
-    developer.develop(dng, None, noise, configdir)
-
-    assert popen.calls[0][0] == developer.command(dng, partial, "style", configdir)
-    assert popen.calls[1][0] == developer.command(dng, partial, None, configdir)
-
-
-def test_high_without_nr_falls_back_to_plain_style(settings, popen, run, importer, dng, caplog):
-    developer = Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=FakeNR(False))
-    configdir = developer.setup(0)
-
-    with caplog.at_level("WARNING"):
-        developer.develop(dng, "style", "high", configdir)
+    developer.develop(dng, "style", noise_filter, configdir)
+    developer.develop(dng, None, noise_filter, configdir)
 
     assert style_arg(popen.calls[0][0]) == "style"
-    assert any(r.levelname == "WARNING" for r in caplog.records)
-
-
-def test_high_without_nr_and_without_style_has_no_style(settings, popen, run, importer, dng, caplog):
-    developer = Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=FakeNR(False))
-    configdir = developer.setup(0)
-
-    with caplog.at_level("WARNING"):
-        developer.develop(dng, None, "high", configdir)
-
-    assert "--style" not in popen.calls[0][0]
-    assert any(r.levelname == "WARNING" for r in caplog.records)
-
-
-def test_high_without_setup_falls_back_with_warning(developer, popen, dng, tmp_path, caplog):
-    with caplog.at_level("WARNING"):
-        developer.develop(dng, "style", "high", tmp_path / "never_setup")
-
-    assert style_arg(popen.calls[0][0]) == "style"
-    assert any(r.levelname == "WARNING" for r in caplog.records)
-
-
-def test_nr_availability_is_per_configdir(settings, popen, run, importer, dng):
-    results = iter([True, False])
-    developer = Developer(
-        settings, popen=popen, run=run, import_styles=importer,
-        add_nr_styles=lambda db_path, names: next(results),
-    )
-    first = developer.setup(0)
-    second = developer.setup(1)
-
-    developer.develop(dng, "style", "high", first)
-    developer.develop(dng, "style", "high", second)
-
-    assert style_arg(popen.calls[0][0]) == "style | NR"
-    assert style_arg(popen.calls[1][0]) == "style"
-
-
-def test_setup_again_updates_nr_availability(settings, popen, run, importer, dng):
-    results = iter([False, True])
-    developer = Developer(
-        settings, popen=popen, run=run, import_styles=importer,
-        add_nr_styles=lambda db_path, names: next(results),
-    )
-    configdir = developer.setup(0)
-    developer.setup(0)
-
-    developer.develop(dng, "style", "high", configdir)
-
-    assert style_arg(popen.calls[0][0]) == "style | NR"
+    assert "--style" not in popen.calls[1][0]
+    assert not any("NR" in part for call in popen.calls for part in call[0])
 
 
 class FakeFilter:
@@ -759,41 +651,41 @@ class FakeFilter:
         Path(dst).write_bytes(b"filtered")
 
 
-def make_fast(settings, popen, run, importer, nr, dng, filter_file, set_nice=None):
+def make_filtered(settings, popen, run, importer, dng, filter_file, set_nice=None):
     return Developer(
-        settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr,
+        settings, popen=popen, run=run, import_styles=importer,
         filter_file=filter_file, set_nice=set_nice or (lambda n: None),
     )
 
 
-def test_setup_sets_nice_once(settings, popen, run, importer, nr):
+def test_setup_sets_nice_once(settings, popen, run, importer):
     levels = []
     developer = Developer(
-        settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr,
+        settings, popen=popen, run=run, import_styles=importer,
         filter_file=FakeFilter(), set_nice=levels.append,
     )
     developer.setup(0)
     assert levels == [10]
 
 
-def test_setup_sets_nice_from_settings(settings, popen, run, importer, nr):
+def test_setup_sets_nice_from_settings(settings, popen, run, importer):
     levels = []
     changed = dataclasses.replace(settings, nice=3)
     Developer(
-        changed, popen=popen, run=run, import_styles=importer, add_nr_styles=nr,
+        changed, popen=popen, run=run, import_styles=importer,
         filter_file=FakeFilter(), set_nice=levels.append,
     ).setup(0)
     assert levels == [3]
 
 
-def test_fast_filters_partial_before_move(settings, popen, run, importer, nr, dng, tmp_path):
+def test_filter_filters_partial_before_move(settings, popen, run, importer, dng, tmp_path):
     final = settings.media / "JPEG" / "clip_0001.jpg"
     fake = FakeFilter(final=final)
-    developer = make_fast(settings, popen, run, importer, nr, dng, fake)
+    developer = make_filtered(settings, popen, run, importer, dng, fake)
     partial = developer.partial_dir / "clip_0001.jpg"
     popen.process = FakeProcess(0, create=partial)
 
-    result = developer.develop(dng, "style", "fast", tmp_path)
+    result = developer.develop(dng, "style", True, tmp_path)
 
     assert result == final
     assert len(fake.calls) == 1
@@ -805,28 +697,28 @@ def test_fast_filters_partial_before_move(settings, popen, run, importer, nr, dn
     assert not partial.exists()
 
 
-def test_fast_passes_chroma_settings(settings, popen, run, importer, nr, dng, tmp_path):
+def test_filter_passes_chroma_settings(settings, popen, run, importer, dng, tmp_path):
     from post.settings import ChromaSettings
 
     changed = dataclasses.replace(settings, chroma=ChromaSettings(scale=2, radius=3, eps=12.5, quality=80))
     fake = FakeFilter()
-    developer = make_fast(changed, popen, run, importer, nr, dng, fake)
+    developer = make_filtered(changed, popen, run, importer, dng, fake)
     popen.process = FakeProcess(0, create=developer.partial_dir / "clip_0001.jpg")
 
-    developer.develop(dng, "style", "fast", tmp_path)
+    developer.develop(dng, "style", True, tmp_path)
 
     src, dst, args, kwargs = fake.calls[0]
     values = list(args) + [kwargs[k] for k in ("scale", "radius", "eps", "quality") if k in kwargs]
     assert values == [2, 3, 12.5, 80]
 
 
-def test_fast_filter_error_keeps_unfiltered_jpeg(settings, popen, run, importer, nr, dng, tmp_path, caplog):
+def test_filter_error_keeps_unfiltered_jpeg(settings, popen, run, importer, dng, tmp_path, caplog):
     fake = FakeFilter(error=RuntimeError("boom"))
-    developer = make_fast(settings, popen, run, importer, nr, dng, fake)
+    developer = make_filtered(settings, popen, run, importer, dng, fake)
     popen.process = FakeProcess(0, create=developer.partial_dir / "clip_0001.jpg")
 
     with caplog.at_level("WARNING"):
-        result = developer.develop(dng, "style", "fast", tmp_path)
+        result = developer.develop(dng, "style", True, tmp_path)
 
     final = settings.media / "JPEG" / "clip_0001.jpg"
     assert result == final
@@ -835,57 +727,56 @@ def test_fast_filter_error_keeps_unfiltered_jpeg(settings, popen, run, importer,
     assert any(r.levelno == logging.WARNING for r in caplog.records)
 
 
-@pytest.mark.parametrize("noise", ["off", "high"])
-def test_other_noise_never_filters(settings, popen, run, importer, nr, dng, tmp_path, noise):
+def test_filter_off_never_filters(settings, popen, run, importer, dng, tmp_path):
     fake = FakeFilter()
-    developer = make_fast(settings, popen, run, importer, nr, dng, fake)
+    developer = make_filtered(settings, popen, run, importer, dng, fake)
     popen.process = FakeProcess(0, create=developer.partial_dir / "clip_0001.jpg")
 
-    result = developer.develop(dng, "style", noise, tmp_path)
+    result = developer.develop(dng, "style", False, tmp_path)
 
     assert result is not None
     assert fake.calls == []
 
 
 @pytest.mark.parametrize("code", [1, 2])
-def test_fast_failed_darktable_never_filters(settings, popen, run, importer, nr, dng, tmp_path, code):
+def test_filter_failed_darktable_never_filters(settings, popen, run, importer, dng, tmp_path, code):
     fake = FakeFilter()
-    developer = make_fast(settings, popen, run, importer, nr, dng, fake)
+    developer = make_filtered(settings, popen, run, importer, dng, fake)
     popen.process = FakeProcess(code, create=developer.partial_dir / "clip_0001.jpg")
 
-    assert developer.develop(dng, "style", "fast", tmp_path) is None
+    assert developer.develop(dng, "style", True, tmp_path) is None
     assert fake.calls == []
 
 
-def test_fast_missing_partial_never_filters(settings, popen, run, importer, nr, dng, tmp_path):
+def test_filter_missing_partial_never_filters(settings, popen, run, importer, dng, tmp_path):
     fake = FakeFilter()
-    developer = make_fast(settings, popen, run, importer, nr, dng, fake)
+    developer = make_filtered(settings, popen, run, importer, dng, fake)
     popen.process = FakeProcess(0)
 
-    assert developer.develop(dng, "style", "fast", tmp_path) is None
+    assert developer.develop(dng, "style", True, tmp_path) is None
     assert fake.calls == []
 
 
-def test_fast_popen_error_never_filters(settings, run, importer, nr, dng, tmp_path):
+def test_filter_popen_error_never_filters(settings, run, importer, dng, tmp_path):
     fake = FakeFilter()
-    developer = make_fast(settings, FakePopen(error=OSError("x")), run, importer, nr, dng, fake)
-    assert developer.develop(dng, "style", "fast", tmp_path) is None
+    developer = make_filtered(settings, FakePopen(error=OSError("x")), run, importer, dng, fake)
+    assert developer.develop(dng, "style", True, tmp_path) is None
     assert fake.calls == []
 
 
-def test_fast_command_is_plain_style(settings, popen, run, importer, nr, dng, tmp_path):
-    developer = make_fast(settings, popen, run, importer, nr, dng, FakeFilter())
+def test_filter_command_is_plain_style(settings, popen, run, importer, dng, tmp_path):
+    developer = make_filtered(settings, popen, run, importer, dng, FakeFilter())
     configdir = developer.setup(0)
 
-    developer.develop(dng, "style", "fast", configdir)
+    developer.develop(dng, "style", True, configdir)
 
     partial = developer.partial_dir / "clip_0001.jpg"
     assert popen.calls[0][0] == developer.command(dng, partial, "style", configdir)
     assert style_arg(popen.calls[0][0]) == "style"
 
 
-def test_default_set_nice_is_callable(settings, popen, run, importer, nr):
-    developer = Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr)
+def test_default_set_nice_is_callable(settings, popen, run, importer):
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer)
     assert callable(developer.set_nice)
 
 
@@ -896,9 +787,9 @@ def test_command_has_no_nice_prefix(developer, dng, tmp_path):
     assert "10" not in command
 
 
-def test_setup_still_sets_nice_from_settings(settings, popen, run, importer, nr):
+def test_setup_still_sets_nice_from_settings(settings, popen, run, importer):
     levels = []
-    developer = make_fast(settings, popen, run, importer, nr, None, FakeFilter(), set_nice=levels.append)
+    developer = make_filtered(settings, popen, run, importer, None, FakeFilter(), set_nice=levels.append)
     developer.setup(0)
     assert levels == [settings.nice]
 
@@ -918,14 +809,14 @@ def develop_with_jpeg(developer, popen, dng, tmp_path, source):
             return 0
 
     popen.process = Writer()
-    return developer.develop(dng, "style", "fast", tmp_path)
+    return developer.develop(dng, "style", True, tmp_path)
 
 
-def test_default_filter_filters_real_jpeg(settings, popen, run, importer, nr, dng, tmp_path):
+def test_default_filter_filters_real_jpeg(settings, popen, run, importer, dng, tmp_path):
     source = tmp_path / "input.jpg"
     noisy_jpeg(source)
     developer = Developer(
-        settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr, set_nice=lambda n: None
+        settings, popen=popen, run=run, import_styles=importer, set_nice=lambda n: None
     )
     result = develop_with_jpeg(developer, popen, dng, tmp_path, source)
     assert result.read_bytes() != source.read_bytes()
@@ -942,12 +833,12 @@ def test_import_developer_does_not_import_chroma_or_cv2():
 
 
 def test_default_filter_import_error_keeps_unfiltered_jpeg(
-    settings, popen, run, importer, nr, dng, tmp_path, caplog, monkeypatch
+    settings, popen, run, importer, dng, tmp_path, caplog, monkeypatch
 ):
     source = tmp_path / "input.jpg"
     noisy_jpeg(source)
     developer = Developer(
-        settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr, set_nice=lambda n: None
+        settings, popen=popen, run=run, import_styles=importer, set_nice=lambda n: None
     )
     real_import = builtins.__import__
 
@@ -972,7 +863,7 @@ def chroma_noise(path):
     return cc.std()
 
 
-def test_fast_real_filter_reduces_chroma_noise(settings, run, importer, nr, dng, tmp_path):
+def test_real_filter_reduces_chroma_noise(settings, run, importer, dng, tmp_path):
     rng = np.random.default_rng(5)
     base = np.full((96, 128, 3), 128.0)
     noisy = np.clip(base + rng.normal(0, 18, base.shape), 0, 255).astype(np.uint8)
@@ -981,7 +872,7 @@ def test_fast_real_filter_reduces_chroma_noise(settings, run, importer, nr, dng,
 
     popen = FakePopen()
     developer = Developer(
-        settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr,
+        settings, popen=popen, run=run, import_styles=importer,
         set_nice=lambda n: None,
     )
     partial = developer.partial_dir / "clip_0001.jpg"
@@ -993,7 +884,7 @@ def test_fast_real_filter_reduces_chroma_noise(settings, run, importer, nr, dng,
 
     popen.process = Writer()
 
-    result = developer.develop(dng, "style", "fast", tmp_path)
+    result = developer.develop(dng, "style", True, tmp_path)
 
     assert result == settings.media / "JPEG" / "clip_0001.jpg"
     assert result.exists()

@@ -208,7 +208,7 @@ def test_preset_sits_after_white_balance(registry):
     names = list(registry.parameters)
 
     assert names.index("preset") == names.index("white_balance") + 1
-    assert names.index("sensor_mode") == names.index("noise") + 1
+    assert names.index("sensor_mode") == names.index("noise_filter") + 1
 
 
 def test_preset_resolves_redis_key_and_back(registry):
@@ -354,47 +354,47 @@ def test_every_preset_style_exists_in_style_pack(real_presets):
     assert missing == []
 
 
-def test_noise_parameter_definition(registry):
-    definition = registry.parameters["noise"]
+def test_noise_filter_parameter_definition(registry):
+    definition = registry.parameters["noise_filter"]
 
-    assert definition["key"] == "noise"
+    assert definition["key"] == "noise_filter"
     assert definition["type"] == "choice"
-    assert definition["values"] == ["off", "fast", "high"]
+    assert definition["values"] == ["off", "on"]
     assert definition["default"] == "off"
     assert definition["live"] is True
-    assert definition["label"] == "NOISE"
+    assert definition["label"] == "NOISE FILTER"
     assert definition.get("menu", True)
 
 
-def test_noise_sits_right_after_preset(registry):
+def test_noise_filter_sits_right_after_preset(registry):
     names = list(registry.parameters)
 
-    assert names.index("noise") == names.index("preset") + 1
+    assert names.index("noise_filter") == names.index("preset") + 1
 
 
-def test_noise_resolves_redis_key_and_back(registry):
-    assert registry.redis_key("noise") == "noise"
-    assert registry.parameter_name("noise") == "noise"
+def test_noise_filter_resolves_redis_key_and_back(registry):
+    assert registry.redis_key("noise_filter") == "noise_filter"
+    assert registry.parameter_name("noise_filter") == "noise_filter"
 
 
-def test_noise_does_not_need_confirm(registry):
-    assert registry.needs_confirm("noise") is False
+def test_noise_filter_does_not_need_confirm(registry):
+    assert registry.needs_confirm("noise_filter") is False
 
 
-@pytest.mark.parametrize("value", ["off", "fast", "high"])
-def test_noise_accepts_its_values(registry, value):
-    assert registry.is_valid("noise", value)
+@pytest.mark.parametrize("value", ["off", "on"])
+def test_noise_filter_accepts_its_values(registry, value):
+    assert registry.is_valid("noise_filter", value)
 
 
-@pytest.mark.parametrize("value", ["OFF", "medium", "", None, 1, 0, False, True, ["off"]])
-def test_noise_rejects_other_values(registry, value):
-    assert not registry.is_valid("noise", value)
+@pytest.mark.parametrize("value", ["OFF", "ON", "fast", "high", "medium", "", None, 1, 0, False, True, ["off"]])
+def test_noise_filter_rejects_other_values(registry, value):
+    assert not registry.is_valid("noise_filter", value)
 
 
-@pytest.mark.parametrize("value", ["off", "fast", "high"])
-def test_noise_converts_text_unchanged(registry, value):
-    assert registry.convert("noise", value) == value
-    assert type(registry.convert("noise", value)) is str
+@pytest.mark.parametrize("value", ["off", "on"])
+def test_noise_filter_converts_text_unchanged(registry, value):
+    assert registry.convert("noise_filter", value) == value
+    assert type(registry.convert("noise_filter", value)) is str
 
 
 def test_choice_type_uses_its_own_values(tmp_path):

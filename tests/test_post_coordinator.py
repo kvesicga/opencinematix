@@ -39,10 +39,10 @@ class FakeQueue:
 
 
 class FakeCamera:
-    def __init__(self, preset = "off", error = None, noise = "off", noise_error = None):
+    def __init__(self, preset = "off", error = None, noise_filter = "off", noise_error = None):
         self.preset = preset
         self.error = error
-        self.noise = noise
+        self.noise_filter = noise_filter
         self.noise_error = noise_error
         self.requests = []
 
@@ -50,10 +50,10 @@ class FakeCamera:
         self.requests.append(parameter)
         if self.error:
             raise self.error
-        if parameter == "noise":
+        if parameter == "noise_filter":
             if self.noise_error:
                 raise self.noise_error
-            return self.noise
+            return self.noise_filter
         return self.preset
 
 
@@ -90,6 +90,7 @@ def registry():
         },
         parameters = {
             "preset": {"default": "off"},
+            "noise_filter": {"default": "off", "values": ["off", "on"]},
             "noise": {"default": "off", "values": ["off", "fast", "high"]},
         },
     )
@@ -153,7 +154,7 @@ def test_off_preset_submits_job_without_style(coordinator, recorder, queue, came
 def test_preset_is_read_from_preset_parameter(coordinator, recorder, camera, clock):
     shoot(recorder, clock)
 
-    assert camera.requests == ["preset", "noise"]
+    assert camera.requests == ["preset", "noise_filter"]
 
 
 def test_preset_is_read_when_photo_begins(coordinator, recorder, queue, camera, clock):
@@ -196,7 +197,7 @@ def test_preset_is_read_once_per_photo(coordinator, recorder, camera, clock):
     shoot(recorder, clock)
     shoot(recorder, clock)
 
-    assert camera.requests == ["preset", "noise", "preset", "noise"]
+    assert camera.requests == ["preset", "noise_filter", "preset", "noise_filter"]
 
 
 def test_camera_error_at_end_only_does_not_matter(coordinator, recorder, queue, camera, clock):
@@ -440,7 +441,7 @@ def test_idle_to_photo_does_not_touch_queue(coordinator, recorder, queue):
 def test_photo_reads_preset_when_it_begins(coordinator, recorder, camera):
     recorder.change(PHOTO)
 
-    assert camera.requests == ["preset", "noise"]
+    assert camera.requests == ["preset", "noise_filter"]
 
 
 def test_photo_end_does_not_read_preset(coordinator, recorder, camera):
@@ -560,31 +561,31 @@ def test_concurrent_listener_calls_submit_once_per_photo(
     assert len(queue.calls) == iterations
 
 
-@pytest.mark.parametrize("noise", ["off", "fast", "high"])
-def test_job_carries_noise_read_at_photo_start(coordinator, recorder, queue, camera, clock, noise):
-    camera.noise = noise
+@pytest.mark.parametrize("value, expected", [("off", False), ("on", True)])
+def test_job_carries_noise_filter_read_at_photo_start(coordinator, recorder, queue, camera, clock, value, expected):
+    camera.noise_filter = value
     shoot(recorder, clock, 1.0, 2.0)
 
-    assert queue.calls == [("submit", Job(1.0, 2.0, None, noise))]
+    assert queue.calls == [("submit", Job(1.0, 2.0, None, expected))]
 
 
-def test_noise_is_read_right_after_preset(coordinator, recorder, camera):
+def test_noise_filter_is_read_right_after_preset(coordinator, recorder, camera):
     recorder.change(PHOTO)
 
-    assert camera.requests == ["preset", "noise"]
+    assert camera.requests == ["preset", "noise_filter"]
 
 
-def test_noise_is_read_when_photo_begins(coordinator, recorder, queue, camera, clock):
-    camera.noise = "fast"
+def test_noise_filter_is_read_when_photo_begins(coordinator, recorder, queue, camera, clock):
+    camera.noise_filter = "on"
     recorder.change(PHOTO)
-    camera.noise = "high"
+    camera.noise_filter = "off"
     recorder.photo_recorded = True
     recorder.change(IDLE)
 
-    assert queue.calls[0][1].noise == "fast"
+    assert queue.calls[0][1].noise_filter is True
 
 
-def test_noise_end_does_not_read_again(coordinator, recorder, camera):
+def test_noise_filter_end_does_not_read_again(coordinator, recorder, camera):
     recorder.change(PHOTO)
     camera.requests.clear()
     recorder.photo_recorded = True
@@ -593,54 +594,54 @@ def test_noise_end_does_not_read_again(coordinator, recorder, camera):
     assert camera.requests == []
 
 
-def test_noise_combines_with_preset_style(coordinator, recorder, queue, camera, clock):
+def test_noise_filter_combines_with_preset_style(coordinator, recorder, queue, camera, clock):
     camera.preset = "warm"
-    camera.noise = "high"
+    camera.noise_filter = "on"
     shoot(recorder, clock, 1.0, 2.0)
 
-    assert queue.calls == [("submit", Job(1.0, 2.0, "warm-style", "high"))]
+    assert queue.calls == [("submit", Job(1.0, 2.0, "warm-style", True))]
 
 
-@pytest.mark.parametrize("noise", [None, "", "OFF", "medium", 1, True])
-def test_unknown_noise_counts_as_off(coordinator, recorder, queue, camera, clock, noise):
-    camera.noise = noise
+@pytest.mark.parametrize("noise", [None, "", "OFF", "ON", "fast", "high", "medium", 1, True])
+def test_unknown_noise_filter_counts_as_off(coordinator, recorder, queue, camera, clock, noise):
+    camera.noise_filter = noise
     shoot(recorder, clock, 1.0, 2.0)
 
-    assert queue.calls == [("submit", Job(1.0, 2.0, None, "off"))]
+    assert queue.calls == [("submit", Job(1.0, 2.0, None, False))]
 
 
-def test_noise_read_error_counts_as_off_and_logs(coordinator, recorder, queue, camera, clock, caplog):
+def test_noise_filter_read_error_counts_as_off_and_logs(coordinator, recorder, queue, camera, clock, caplog):
     camera.preset = "warm"
     camera.noise_error = RuntimeError("redis down")
 
     with caplog.at_level(logging.WARNING):
         shoot(recorder, clock, 1.0, 2.0)
 
-    assert queue.calls == [("submit", Job(1.0, 2.0, "warm-style", "off"))]
+    assert queue.calls == [("submit", Job(1.0, 2.0, "warm-style", False))]
     assert any(r.levelno >= logging.WARNING for r in caplog.records)
 
 
-def test_noise_error_does_not_leak_into_next_photo(coordinator, recorder, queue, camera, clock):
+def test_noise_filter_error_does_not_leak_into_next_photo(coordinator, recorder, queue, camera, clock):
     camera.noise_error = RuntimeError("redis down")
     shoot(recorder, clock, 1.0, 2.0)
     camera.noise_error = None
-    camera.noise = "fast"
+    camera.noise_filter = "on"
     shoot(recorder, clock, 3.0, 4.0)
 
-    assert queue.calls[1] == ("submit", Job(3.0, 4.0, None, "fast"))
+    assert queue.calls[1] == ("submit", Job(3.0, 4.0, None, True))
 
 
-def test_noise_does_not_carry_over_to_next_photo(coordinator, recorder, queue, camera, clock):
-    camera.noise = "high"
+def test_noise_filter_does_not_carry_over_to_next_photo(coordinator, recorder, queue, camera, clock):
+    camera.noise_filter = "on"
     shoot(recorder, clock, 1.0, 2.0)
-    camera.noise = "off"
+    camera.noise_filter = "off"
     shoot(recorder, clock, 3.0, 4.0)
 
-    assert [call[1].noise for call in queue.calls] == ["high", "off"]
+    assert [call[1].noise_filter for call in queue.calls] == [True, False]
 
 
-def test_video_start_clears_noise(coordinator, recorder, queue, camera, clock):
-    camera.noise = "high"
+def test_video_start_clears_noise_filter(coordinator, recorder, queue, camera, clock):
+    camera.noise_filter = "on"
     recorder.change(PHOTO)
     recorder.photo_recorded = True
     recorder.change(VIDEO)
@@ -649,9 +650,9 @@ def test_video_start_clears_noise(coordinator, recorder, queue, camera, clock):
     assert queue.calls == [("pause",), ("resume",)]
 
 
-def test_failed_preset_read_submits_nothing_even_with_noise(coordinator, recorder, queue, camera, clock):
+def test_failed_preset_read_submits_nothing_even_with_noise_filter(coordinator, recorder, queue, camera, clock):
     camera.error = RuntimeError("redis down")
-    camera.noise = "high"
+    camera.noise_filter = "on"
     shoot(recorder, clock)
 
     assert queue.calls == []

@@ -69,14 +69,14 @@ class FakeDeveloper:
 
         return f"/conf/w{worker}"
 
-    def develop(self, dng, style, noise, configdir, on_start = None):
+    def develop(self, dng, style, noise_filter, configdir, on_start = None):
         number = float(Path(dng).stem)
         name = int(number) if number.is_integer() else number
         process = FakeProcess(1000 + len(self.started))
         with self.lock:
             self.started.append(name)
             self.styles[name] = style
-            self.noises[name] = noise
+            self.noises[name] = noise_filter
             self.configdirs[name] = configdir
             self.processes[name] = process
             self.running += 1
@@ -114,8 +114,8 @@ class FakeKill:
             return len(self.calls)
 
 
-def job(name, style = None, noise = "off"):
-    return Job(name, name + 0.5 if isinstance(name, (int, float)) else name, style, noise)
+def job(name, style = None, noise_filter = False):
+    return Job(name, name + 0.5 if isinstance(name, (int, float)) else name, style, noise_filter)
 
 
 @pytest.fixture
@@ -153,11 +153,11 @@ def build(made, kill):
 
 
 def test_job_fields():
-    j = Job(1.0, 2.0, "style", "off")
+    j = Job(1.0, 2.0, "style", False)
 
-    assert (j.start, j.end, j.style, j.noise) == (1.0, 2.0, "style", "off")
-    assert Job._fields == ("start", "end", "style", "noise")
-    assert Job(1.0, 2.0, None, "off").style is None
+    assert (j.start, j.end, j.style, j.noise_filter) == (1.0, 2.0, "style", False)
+    assert Job._fields == ("start", "end", "style", "noise_filter")
+    assert Job(1.0, 2.0, None, False).style is None
 
 
 def test_submit_returns_immediately_while_develop_blocked(build):
@@ -197,7 +197,7 @@ def test_fifo_order_with_one_worker(build):
 
 def test_finder_receives_start_and_end(build):
     queue, finder, developer = build()
-    queue.submit(Job(10.0, 12.5, None, "off"))
+    queue.submit(Job(10.0, 12.5, None, False))
 
     assert wait_for(lambda: developer.finished == [10.0])
     assert finder.calls == [(10.0, 12.5)]
@@ -205,8 +205,8 @@ def test_finder_receives_start_and_end(build):
 
 def test_style_passed_through_to_develop(build):
     queue, finder, developer = build()
-    queue.submit(Job(1, 1.5, "t3mujinpack - Colour|Portra 400", "off"))
-    queue.submit(Job(2, 2.5, None, "off"))
+    queue.submit(Job(1, 1.5, "t3mujinpack - Colour|Portra 400", False))
+    queue.submit(Job(2, 2.5, None, False))
 
     assert wait_for(lambda: len(developer.finished) == 2)
     assert developer.styles[1] == "t3mujinpack - Colour|Portra 400"
@@ -215,12 +215,12 @@ def test_style_passed_through_to_develop(build):
 
 def test_noise_passed_through_to_develop(build):
     queue, finder, developer = build()
-    queue.submit(Job(1, 1.5, None, "fast"))
-    queue.submit(Job(2, 2.5, "style", "high"))
-    queue.submit(Job(3, 3.5, None, "off"))
+    queue.submit(Job(1, 1.5, None, True))
+    queue.submit(Job(2, 2.5, "style", True))
+    queue.submit(Job(3, 3.5, None, False))
 
     assert wait_for(lambda: len(developer.finished) == 3)
-    assert developer.noises == {1: "fast", 2: "high", 3: "off"}
+    assert developer.noises == {1: True, 2: True, 3: False}
 
 
 def test_develop_gets_dng_from_finder_and_worker_configdir(build):
@@ -558,11 +558,11 @@ def test_process_started_while_paused_gets_sigstop_right_away(build, kill):
     proceed = threading.Event()
 
     class SlowStart(FakeDeveloper):
-        def develop(self, dng, style, noise, configdir, on_start = None):
+        def develop(self, dng, style, noise_filter, configdir, on_start = None):
             entered.set()
             proceed.wait(WAIT)
 
-            return super().develop(dng, style, noise, configdir, on_start)
+            return super().develop(dng, style, noise_filter, configdir, on_start)
 
     queue, finder, developer = build(developer = SlowStart(hold = True))
     queue.submit(job(1))

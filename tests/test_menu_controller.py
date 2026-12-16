@@ -51,7 +51,7 @@ def test_browse_selects_first_row_initially(controller):
 def test_browse_has_exactly_the_menu_parameters(controller):
     lines, _ = controller.view()
 
-    assert lines == ["ISO", "SHUTTER", "FPS", "WB", "PRESET", "NOISE", "MODE"]
+    assert lines == ["ISO", "SHUTTER", "FPS", "WB", "PRESET", "NOISE FILTER", "MODE"]
 
 
 def test_browse_leaves_out_recording(controller):
@@ -78,7 +78,7 @@ def test_press_on_every_browse_entry_enters_edit(registry, camera):
 def test_rotate_in_browse_changes_selected_parameter(controller):
     controller.rotate(1)
 
-    assert controller.view() == (["ISO", "SHUTTER", "FPS", "WB", "PRESET", "NOISE", "MODE"], 1)
+    assert controller.view() == (["ISO", "SHUTTER", "FPS", "WB", "PRESET", "NOISE FILTER", "MODE"], 1)
 
 
 def test_press_in_browse_enters_edit_mode(controller):
@@ -464,55 +464,55 @@ def test_edit_preset_custom_writes_id(preset_registry):
     assert camera.calls == [("preset", "warm")]
 
 
-def open_noise(registry, camera):
+def open_noise_filter(registry, camera):
     controller = MenuController(registry, camera)
     controller.rotate(5)
     controller.press()
     return controller
 
 
-def test_browse_shows_noise_right_after_preset(controller):
+def test_browse_shows_noise_filter_right_after_preset(controller):
     controller.rotate(5)
     lines, selected = controller.view()
 
-    assert lines[selected] == "NOISE"
+    assert lines[selected] == "NOISE FILTER"
     assert lines[selected - 1] == "PRESET"
 
 
-def test_edit_lists_noise_values_in_upper_case(registry, camera):
-    controller = open_noise(registry, camera)
+def test_edit_lists_noise_filter_values_in_upper_case(registry, camera):
+    controller = open_noise_filter(registry, camera)
 
-    assert controller.view() == (["OFF", "FAST", "HIGH"], 0)
-
-
-def test_edit_noise_starts_on_current_camera_value(registry):
-    camera = FakeCamera(values = {"noise": "high"})
-    controller = open_noise(registry, camera)
-
-    assert controller.view() == (["OFF", "FAST", "HIGH"], 2)
+    assert controller.view() == (["OFF", "ON"], 0)
 
 
-def test_edit_noise_starts_on_top_when_camera_has_no_value(registry, camera):
-    controller = open_noise(registry, camera)
+def test_edit_noise_filter_starts_on_current_camera_value(registry):
+    camera = FakeCamera(values = {"noise_filter": "on"})
+    controller = open_noise_filter(registry, camera)
+
+    assert controller.view() == (["OFF", "ON"], 1)
+
+
+def test_edit_noise_filter_starts_on_top_when_camera_has_no_value(registry, camera):
+    controller = open_noise_filter(registry, camera)
 
     assert controller.view()[1] == 0
 
 
-def test_rotate_in_edit_writes_noise_value_immediately(registry):
-    camera = FakeCamera(values = {"noise": "off"})
-    controller = open_noise(registry, camera)
+def test_rotate_in_edit_writes_noise_filter_value_immediately(registry):
+    camera = FakeCamera(values = {"noise_filter": "off"})
+    controller = open_noise_filter(registry, camera)
     controller.rotate(1)
 
-    assert camera.calls == [("noise", "fast")]
+    assert camera.calls == [("noise_filter", "on")]
 
 
-def test_noise_press_writes_nothing_more(registry):
-    camera = FakeCamera(values = {"noise": "off"})
-    controller = open_noise(registry, camera)
-    controller.rotate(2)
+def test_noise_filter_press_writes_nothing_more(registry):
+    camera = FakeCamera(values = {"noise_filter": "off"})
+    controller = open_noise_filter(registry, camera)
+    controller.rotate(1)
     controller.press()
 
-    assert camera.calls == [("noise", "high")]
+    assert camera.calls == [("noise_filter", "on")]
     assert controller.mode == "browse"
 
 
