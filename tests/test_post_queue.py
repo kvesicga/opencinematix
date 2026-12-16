@@ -68,7 +68,8 @@ class FakeDeveloper:
         return f"/conf/w{worker}"
 
     def develop(self, dng, style, configdir, on_start = None):
-        name = Path(dng).stem
+        number = float(Path(dng).stem)
+        name = int(number) if number.is_integer() else number
         process = FakeProcess(1000 + len(self.started))
         with self.lock:
             self.started.append(name)
@@ -296,9 +297,13 @@ def test_listener_called_when_job_is_skipped(build):
 
 def test_listener_called_outside_lock(build):
     queue, finder, developer = build(developer = FakeDeveloper(hold = True))
+    probed = threading.Event()
     results = []
 
     def listener():
+        if probed.is_set():
+            return
+        probed.set()
         done = threading.Event()
 
         def probe():
@@ -306,8 +311,7 @@ def test_listener_called_outside_lock(build):
             queue.submit(job(99))
             done.set()
 
-        thread = threading.Thread(target = probe, daemon = True)
-        thread.start()
+        threading.Thread(target = probe, daemon = True).start()
         results.append(done.wait(WAIT))
 
     queue.add_listener(listener)
