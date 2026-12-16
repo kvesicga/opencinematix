@@ -163,6 +163,26 @@ def test_load_settings_real_config():
     assert settings.workflow == "display-referred"
     assert settings.styles == Path("post/styles")
     assert settings.dng_timeout_s == 30
+    assert settings.chroma.scale == 4
+    assert settings.chroma.radius == 2
+    assert settings.chroma.eps == 50
+    assert settings.chroma.quality == 95
+
+
+def test_load_settings_chroma_defaults_when_block_missing(tmp_path):
+    chroma = load_settings(write_yaml(tmp_path)).chroma
+    assert (chroma.scale, chroma.radius, chroma.eps, chroma.quality) == (4, 2, 50, 95)
+    assert isinstance(chroma.eps, float)
+
+
+def test_load_settings_reads_chroma_block(tmp_path):
+    chroma = load_settings(
+        write_yaml(tmp_path, chroma={"scale": 2, "radius": 3, "eps": 12.5, "quality": 80})
+    ).chroma
+    assert chroma.scale == 2
+    assert chroma.radius == 3
+    assert chroma.eps == 12.5
+    assert chroma.quality == 80
 
 
 def test_load_settings_types(tmp_path):
