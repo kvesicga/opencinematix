@@ -29,9 +29,6 @@ def read_style(path):
     return Style(info.findtext("name"), info.findtext("description", ""), items)
 
 
-NR_PRESET = "wavelets: chroma only"
-NR_BASE = "opencinematix"
-NR_SUFFIX = " | NR"
 ITEM_COLUMNS = (
     "num", "module", "operation", "op_params", "enabled",
     "blendop_params", "blendop_version", "multi_priority", "multi_name",
@@ -70,51 +67,3 @@ def import_styles(db_path, paths):
         con.close()
     return names
 
-
-def read_items(con, name):
-    rows = con.execute(
-        "SELECT " + ", ".join(ITEM_COLUMNS) + " FROM style_items "
-        "WHERE styleid = (SELECT id FROM styles WHERE name = ?) ORDER BY num",
-        (name,),
-    ).fetchall()
-    return [dict(zip(ITEM_COLUMNS, row)) for row in rows]
-
-
-def add_nr_styles(db_path, names):
-    con = sqlite3.connect(db_path)
-    try:
-        try:
-            preset = con.execute(
-                "SELECT op_version, op_params, enabled, blendop_params, blendop_version, "
-                "multi_priority FROM presets WHERE name = ? AND operation = 'denoiseprofile'",
-                (NR_PRESET,),
-            ).fetchone()
-        except sqlite3.OperationalError:
-            return False
-        if preset is None:
-            return False
-        version, op_params, enabled, blendop_params, blendop_version, priority = preset
-
-        def nr_item(num):
-            return {
-                "num": num,
-                "module": version,
-                "operation": "denoiseprofile",
-                "op_params": op_params,
-                "enabled": enabled,
-                "blendop_params": blendop_params,
-                "blendop_version": blendop_version,
-                "multi_priority": priority,
-                "multi_name": "",
-            }
-
-        with con:
-            for name in names:
-                items = read_items(con, name)
-                row = con.execute("SELECT description FROM styles WHERE name = ?", (name,)).fetchone()
-                num = max((item["num"] for item in items), default=-1) + 1
-                replace_style(con, name + NR_SUFFIX, row[0] if row else "", items + [nr_item(num)])
-            replace_style(con, NR_BASE + NR_SUFFIX, "", [nr_item(0)])
-    finally:
-        con.close()
-    return True

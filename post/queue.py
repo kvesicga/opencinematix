@@ -6,7 +6,7 @@ from collections import deque, namedtuple
 
 log = logging.getLogger(__name__)
 
-Job = namedtuple("Job", ["start", "end", "style", "noise"])
+Job = namedtuple("Job", ["start", "end", "style", "noise_filter"])
 
 
 class DevelopQueue:
@@ -147,4 +147,4 @@ class DevelopQueue:
                 elif self._paused:
                     self._signal(process, signal.SIGSTOP)
 
-        self._developer.develop(dng, job.style, job.noise, configdir, on_start = on_start)
+        self._developer.develop(dng, job.style, job.noise_filter, configdir, on_start = on_start)

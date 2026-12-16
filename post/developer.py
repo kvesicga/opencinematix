@@ -20,16 +20,13 @@ def default_filter_file(*args):
 
 class Developer:
     def __init__(self, settings, popen = subprocess.Popen, run = subprocess.run, import_styles = styles_module.import_styles,
-                 add_nr_styles = styles_module.add_nr_styles, filter_file = None,
-                 set_nice = default_set_nice):
+                 filter_file = None, set_nice = default_set_nice):
         self.settings = settings
         self.popen = popen
         self.run = run
         self.import_styles = import_styles
-        self.add_nr_styles = add_nr_styles
         self.filter_file = filter_file or default_filter_file
         self.set_nice = set_nice
-        self.nr_available = {}
 
     @property
     def output_dir(self):
@@ -74,16 +71,10 @@ class Developer:
             except subprocess.TimeoutExpired:
                 logger.warning("darktable init timed out for worker %s", worker)
                 raise
-        names = self.import_styles(configdir / "data.db", sorted(self.settings.styles.rglob("*.dtstyle")))
-        self.nr_available[configdir] = bool(self.add_nr_styles(configdir / "data.db", names))
+        self.import_styles(configdir / "data.db", sorted(self.settings.styles.rglob("*.dtstyle")))
         return configdir
 
-    def develop(self, dng, style, noise, configdir, on_start = None):
-        if noise == "high":
-            if self.nr_available.get(configdir):
-                style = f"{style or 'opencinematix'} | NR"
-            else:
-                logger.warning("no noise reduction style for %s, developing without", configdir)
+    def develop(self, dng, style, noise_filter, configdir, on_start = None):
         final = self.output_path(dng)
         partial = self.partial_dir / final.name
         self.partial_dir.mkdir(parents = True, exist_ok = True)
@@ -102,7 +93,7 @@ class Developer:
             on_start(process)
         returncode = process.wait()
         if returncode == 0 and partial.exists():
-            if noise == "fast":
+            if noise_filter:
                 c = self.settings.chroma
                 try:
                     self.filter_file(partial, partial, c.scale, c.radius, c.eps, c.quality)

@@ -58,13 +58,13 @@ parameters:
     live: true
     label: PRESET
 
-  noise:
-    key: noise
+  noise_filter:
+    key: noise_filter
     type: choice
-    values: ["off", fast, high]
+    values: ["off", "on"]
     default: "off"
     live: true
-    label: NOISE
+    label: NOISE FILTER
 
   sensor_mode:
     key: mode

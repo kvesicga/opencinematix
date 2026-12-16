@@ -20,7 +20,7 @@ class Coordinator:
         self._state = recorder.state
         self._start = None
         self._preset = FAILED
-        self._noise = "off"
+        self._noise_filter = False
         self._lock = threading.Lock()
         if self._state == VIDEO:
             queue.pause()
@@ -40,11 +40,11 @@ class Coordinator:
             if previous == IDLE:
                 self._start = self.clock()
                 self._preset = self._read_preset()
-                self._noise = self._read_noise()
+                self._noise_filter = self._read_noise_filter()
         elif state == VIDEO:
             self._start = None
             self._preset = FAILED
-            self._noise = "off"
+            self._noise_filter = False
             self.queue.pause()
         elif previous == PHOTO:
             self._submit()
@@ -58,22 +58,19 @@ class Coordinator:
             logger.warning("could not read preset, photo not developed", exc_info = True)
             return FAILED
 
-    def _read_noise(self):
+    def _read_noise_filter(self):
         try:
-            noise = self.camera.get("noise")
+            return self.camera.get("noise_filter") == "on"
         except Exception:
-            logger.warning("could not read noise, using off", exc_info = True)
-            return "off"
-        if isinstance(noise, str) and noise in self.registry.parameters["noise"]["values"]:
-            return noise
-        return "off"
+            logger.warning("could not read noise_filter, using off", exc_info = True)
+            return False
 
     def _submit(self):
         start, self._start = self._start, None
         preset, self._preset = self._preset, FAILED
-        noise, self._noise = self._noise, "off"
+        noise_filter, self._noise_filter = self._noise_filter, False
         if start is None or not self.recorder.photo_recorded or preset is FAILED:
             return
         if preset not in self.registry.presets:
             preset = self.registry.parameters["preset"]["default"]
-        self.queue.submit(Job(start, self.clock(), self.registry.presets[preset]["style"], noise))
+        self.queue.submit(Job(start, self.clock(), self.registry.presets[preset]["style"], noise_filter))
