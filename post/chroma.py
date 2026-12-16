@@ -1,5 +1,6 @@
 import argparse
 import os
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -42,15 +43,20 @@ def reduce_chroma(image, scale = 4, radius = 2, eps = 50.0):
 def filter_file(src, dst, scale = 4, radius = 2, eps = 50.0, quality = 95):
     with Image.open(src) as source:
         exif = source.info.get("exif")
+        icc = source.info.get("icc_profile")
         result = reduce_chroma(source.convert("RGB"), scale, radius, eps)
     options = {"quality": quality, "subsampling": 0}
     if exif:
         options["exif"] = exif
+    if icc:
+        options["icc_profile"] = icc
     dst = Path(dst)
     handle, name = tempfile.mkstemp(dir = dst.parent, prefix = f".{dst.name}.", suffix = ".tmp")
     os.close(handle)
     try:
         result.save(name, "JPEG", **options)
+        reference = dst if dst.exists() else Path(src)
+        os.chmod(name, stat.S_IMODE(reference.stat().st_mode))
         os.replace(name, dst)
     except BaseException:
         Path(name).unlink(missing_ok = True)

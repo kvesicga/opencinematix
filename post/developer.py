@@ -4,7 +4,6 @@ import shutil
 import subprocess
 import threading
 
-from post import chroma
 from post import styles as styles_module
 
 logger = logging.getLogger(__name__)
@@ -14,16 +13,21 @@ def default_set_nice(level):
     os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), level)
 
 
+def default_filter_file(*args):
+    from post import chroma
+    return chroma.filter_file(*args)
+
+
 class Developer:
     def __init__(self, settings, popen = subprocess.Popen, run = subprocess.run, import_styles = styles_module.import_styles,
-                 add_nr_styles = styles_module.add_nr_styles, filter_file = chroma.filter_file,
+                 add_nr_styles = styles_module.add_nr_styles, filter_file = None,
                  set_nice = default_set_nice):
         self.settings = settings
         self.popen = popen
         self.run = run
         self.import_styles = import_styles
         self.add_nr_styles = add_nr_styles
-        self.filter_file = filter_file
+        self.filter_file = filter_file or default_filter_file
         self.set_nice = set_nice
         self.nr_available = {}
 
@@ -45,7 +49,7 @@ class Developer:
     def command(self, dng, partial, style, configdir):
         s = self.settings
         return (
-            ["nice", "-n", str(s.nice), "ionice", "-c", "3", s.darktable, str(dng), str(partial)]
+            ["ionice", "-c", "3", s.darktable, str(dng), str(partial)]
             + (["--style", style] if style else [])
             + ["--core", "--configdir", str(configdir), "--library", ":memory:",
                "--conf", f"plugins/darkroom/workflow={s.workflow}"]

@@ -90,6 +90,8 @@ class DevelopQueue:
             thread.join(timeout)
 
     def _signal(self, process, sig):
+        if process.returncode is not None:
+            return
         try:
             self._kill(process.pid, sig)
         except ProcessLookupError:
