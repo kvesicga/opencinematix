@@ -387,6 +387,27 @@ def test_develop_success_moves_file(developer, settings, popen, dng, tmp_path):
     assert not partial.exists()
 
 
+def test_develop_creates_missing_partial_dir(developer, settings, popen, dng, tmp_path):
+    seen = []
+    original = popen.__call__
+
+    def spy(args, **kwargs):
+        seen.append(developer.partial_dir.is_dir())
+        return original(args, **kwargs)
+
+    partial = developer.partial_dir / "clip_0001.jpg"
+    popen.process = FakeProcess(0)
+    popen.process.wait = lambda: (partial.write_bytes(b"jpeg"), 0)[1]
+    developer.popen = spy
+    assert not developer.partial_dir.exists()
+
+    result = developer.develop(dng, "style", tmp_path / "cfg")
+
+    assert seen == [True]
+    assert result == settings.media / "JPEG" / "clip_0001.jpg"
+    assert result.read_bytes() == b"jpeg"
+
+
 def test_develop_calls_popen_with_command(developer, popen, dng, tmp_path):
     developer.clear_partial()
     partial = developer.partial_dir / "clip_0001.jpg"
