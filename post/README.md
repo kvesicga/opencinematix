@@ -36,15 +36,18 @@ exists. darktable and `python3-opencv` must be installed, see
   The frame number in the name is not used, since cinepi-raw rounds it. The DNG counts as ready when its
   size is above zero and unchanged over two polls 0.2 s apart. After
   `dng_timeout_s` the photo is skipped with a warning.
-- The developer runs `nice`, `ionice -c 3` and `darktable-cli` with the
+- Each worker thread sets its own nice level to `nice` from `config/post.yaml`.
+  The developer runs `ionice -c 3 darktable-cli` with the
   `display-referred` workflow, no width or height and `--library :memory:`.
+  darktable inherits the nice level of the worker thread.
   The JPEG is written to `<media>/JPEG/.partial/` and moved to
   `<media>/JPEG/` when darktable exits with 0. The file is named after the
   clip folder. `.partial` is emptied at startup if the media folder is a
   mount.
 - A video start sends `SIGSTOP` to the running darktable processes and no
   new job starts. The end of the video sends `SIGCONT`. This keeps the USB
-  drive free for the DNG writer.
+  drive free for the DNG writer. Processes that have already exited get no
+  signal, on pause and on close.
 
 ## Noise reduction
 
@@ -57,8 +60,11 @@ exists. darktable and `python3-opencv` must be installed, see
 - `fast`: after darktable, the worker thread filters the partial JPEG in
   place with `chroma.py`, a guided filter with luma as guide, on OpenCV with
   one thread. It runs at the nice level of the worker and cannot be paused.
+  The filtered JPEG keeps the file mode, EXIF and ICC profile.
   Costs about 2.6 s per photo. A failure is logged and the JPEG is kept
   unfiltered. Settings are in the `chroma:` block of `config/post.yaml`.
+  `post.chroma` and cv2 are imported at the first `fast` photo, not at app
+  start. If the import fails, the photo keeps its unfiltered JPEG.
 
 Manual use: `python3 -m post.chroma in.jpg out.jpg`.
 
