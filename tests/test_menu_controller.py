@@ -51,7 +51,7 @@ def test_browse_selects_first_row_initially(controller):
 def test_browse_has_exactly_the_menu_parameters(controller):
     lines, _ = controller.view()
 
-    assert lines == ["ISO", "SHUTTER", "FPS", "WB", "LOOK", "MODE"]
+    assert lines == ["ISO", "SHUTTER", "FPS", "WB", "PRESET", "MODE"]
 
 
 def test_browse_leaves_out_recording(controller):
@@ -78,7 +78,7 @@ def test_press_on_every_browse_entry_enters_edit(registry, camera):
 def test_rotate_in_browse_changes_selected_parameter(controller):
     controller.rotate(1)
 
-    assert controller.view() == (["ISO", "SHUTTER", "FPS", "WB", "LOOK", "MODE"], 1)
+    assert controller.view() == (["ISO", "SHUTTER", "FPS", "WB", "PRESET", "MODE"], 1)
 
 
 def test_press_in_browse_enters_edit_mode(controller):
@@ -335,125 +335,130 @@ def test_press_after_hidden_parameter_edits_the_right_one(hidden_registry, camer
     assert controller.view()[0] == ["24", "25"]
 
 
-def look_ids():
-    with open("config/looks.yaml") as f:
-        return [entry["id"] for entry in yaml.safe_load(f)["looks"]]
+def preset_ids():
+    with open("config/presets.yaml") as f:
+        return [entry["id"] for entry in yaml.safe_load(f)["presets"]]
 
 
-def look_labels():
-    with open("config/looks.yaml") as f:
-        return [entry["label"] for entry in yaml.safe_load(f)["looks"]]
+def preset_labels():
+    with open("config/presets.yaml") as f:
+        return [entry["label"] for entry in yaml.safe_load(f)["presets"]]
 
 
-def open_look(registry, camera):
+def open_preset(registry, camera):
     controller = MenuController(registry, camera)
     controller.rotate(4)
     controller.press()
     return controller
 
 
-def test_browse_shows_look_label_after_wb(controller):
+def test_browse_shows_preset_label_after_wb(controller):
     controller.rotate(4)
     lines, selected = controller.view()
 
-    assert lines[selected] == "LOOK"
+    assert lines[selected] == "PRESET"
     assert lines[selected - 1] == "WB"
 
 
-def test_edit_lists_look_labels(registry, camera):
-    controller = open_look(registry, camera)
+def test_edit_lists_preset_labels(registry, camera):
+    controller = open_preset(registry, camera)
 
-    assert controller.view()[0] == look_labels()
-    assert len(controller.view()[0]) == 55
+    assert controller.view()[0] == preset_labels()
+    assert len(controller.view()[0]) == 54
 
 
-def test_edit_look_starts_on_current_camera_value(registry):
-    camera = FakeCamera(values = {"look": "vista_200"})
-    controller = open_look(registry, camera)
+def test_edit_preset_starts_on_current_camera_value(registry):
+    camera = FakeCamera(values = {"preset": "vista_200"})
+    controller = open_preset(registry, camera)
     lines, selected = controller.view()
 
     assert lines[selected] == "VISTA 200"
-    assert selected == look_ids().index("vista_200")
+    assert selected == preset_ids().index("vista_200")
 
 
-def test_edit_look_starts_on_off_when_camera_says_off(registry):
-    camera = FakeCamera(values = {"look": "off"})
-    controller = open_look(registry, camera)
-
-    assert controller.view()[1] == 0
-
-
-def test_edit_look_starts_on_top_when_camera_has_no_value(registry, camera):
-    controller = open_look(registry, camera)
+def test_edit_preset_starts_on_off_when_camera_says_off(registry):
+    camera = FakeCamera(values = {"preset": "off"})
+    controller = open_preset(registry, camera)
 
     assert controller.view()[1] == 0
 
 
-def test_rotate_in_edit_writes_look_id_immediately(registry):
-    camera = FakeCamera(values = {"look": "off"})
-    controller = open_look(registry, camera)
+def test_edit_preset_lists_no_standard(registry, camera):
+    controller = open_preset(registry, camera)
+
+    assert "STANDARD" not in controller.view()[0]
+
+
+def test_edit_preset_starts_on_top_when_camera_has_no_value(registry, camera):
+    controller = open_preset(registry, camera)
+
+    assert controller.view()[1] == 0
+
+
+def test_rotate_in_edit_writes_preset_id_immediately(registry):
+    camera = FakeCamera(values = {"preset": "off"})
+    controller = open_preset(registry, camera)
     controller.rotate(1)
 
-    assert camera.calls == [("look", "standard")]
+    assert camera.calls == [("preset", "vista_100")]
 
 
 def test_rotate_in_edit_writes_id_not_label(registry):
-    camera = FakeCamera(values = {"look": "standard"})
-    controller = open_look(registry, camera)
+    camera = FakeCamera(values = {"preset": "vista_100"})
+    controller = open_preset(registry, camera)
     controller.rotate(1)
 
-    assert camera.calls == [("look", "vista_100")]
+    assert camera.calls == [("preset", "vista_200")]
 
 
-def test_look_press_writes_nothing_more(registry):
-    camera = FakeCamera(values = {"look": "off"})
-    controller = open_look(registry, camera)
+def test_preset_press_writes_nothing_more(registry):
+    camera = FakeCamera(values = {"preset": "off"})
+    controller = open_preset(registry, camera)
     controller.rotate(1)
     controller.press()
 
-    assert camera.calls == [("look", "standard")]
+    assert camera.calls == [("preset", "vista_100")]
     assert controller.mode == "browse"
 
 
-LOOK_PARAMETERS = {
+PRESET_PARAMETERS = {
     "iso": {"key": "iso", "type": "int", "values": [100, 200], "label": "ISO"},
-    "look": {"key": "look", "type": "look", "default": "standard", "live": True, "label": "LOOK"},
+    "preset": {"key": "preset", "type": "preset", "default": "off", "live": True, "label": "PRESET"},
 }
 
-LOOKS = {
-    "looks": [
+PRESETS = {
+    "presets": [
         {"id": "off", "label": "OFF"},
-        {"id": "standard", "label": "STANDARD"},
         {"id": "warm", "label": "WARM", "style": "pack|Warm"},
     ],
 }
 
 
 @pytest.fixture
-def look_registry(tmp_path):
+def preset_registry(tmp_path):
     (tmp_path / "sensors").mkdir()
     (tmp_path / "sensors" / "test.yaml").write_text(yaml.safe_dump(SENSOR))
-    config = {"sensor": "test", "parameters": LOOK_PARAMETERS}
+    config = {"sensor": "test", "parameters": PRESET_PARAMETERS}
     path = tmp_path / "parameters.yaml"
     path.write_text(yaml.safe_dump(config, sort_keys = False))
-    (tmp_path / "looks.yaml").write_text(yaml.safe_dump(LOOKS, sort_keys = False))
+    (tmp_path / "presets.yaml").write_text(yaml.safe_dump(PRESETS, sort_keys = False))
     return ParameterRegistry(path)
 
 
-def test_edit_look_uses_looks_file_next_to_parameters(look_registry):
-    camera = FakeCamera(values = {"look": "warm"})
-    controller = MenuController(look_registry, camera)
+def test_edit_preset_uses_presets_file_next_to_parameters(preset_registry):
+    camera = FakeCamera(values = {"preset": "warm"})
+    controller = MenuController(preset_registry, camera)
     controller.rotate(1)
     controller.press()
 
-    assert controller.view() == (["OFF", "STANDARD", "WARM"], 2)
+    assert controller.view() == (["OFF", "WARM"], 1)
 
 
-def test_edit_look_custom_writes_id(look_registry):
-    camera = FakeCamera(values = {"look": "standard"})
-    controller = MenuController(look_registry, camera)
+def test_edit_preset_custom_writes_id(preset_registry):
+    camera = FakeCamera(values = {"preset": "off"})
+    controller = MenuController(preset_registry, camera)
     controller.rotate(1)
     controller.press()
     controller.rotate(1)
 
-    assert camera.calls == [("look", "warm")]
+    assert camera.calls == [("preset", "warm")]
