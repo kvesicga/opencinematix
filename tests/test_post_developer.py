@@ -393,7 +393,7 @@ def test_develop_success_moves_file(developer, settings, popen, dng, tmp_path):
     developer.clear_partial()
     partial = developer.partial_dir / "clip_0001.jpg"
     popen.process = FakeProcess(0, create=partial)
-    result = developer.develop(dng, "style", tmp_path / "cfg")
+    result = developer.develop(dng, "style", "off", tmp_path / "cfg")
     final = settings.media / "JPEG" / "clip_0001.jpg"
     assert result == final
     assert final.read_bytes() == b"jpeg"
@@ -414,7 +414,7 @@ def test_develop_creates_missing_partial_dir(developer, settings, popen, dng, tm
     developer.popen = spy
     assert not developer.partial_dir.exists()
 
-    result = developer.develop(dng, "style", tmp_path / "cfg")
+    result = developer.develop(dng, "style", "off", tmp_path / "cfg")
 
     assert seen == [True]
     assert result == settings.media / "JPEG" / "clip_0001.jpg"
@@ -425,7 +425,7 @@ def test_develop_calls_popen_with_command(developer, popen, dng, tmp_path):
     developer.clear_partial()
     partial = developer.partial_dir / "clip_0001.jpg"
     configdir = tmp_path / "cfg"
-    developer.develop(dng, "style", configdir)
+    developer.develop(dng, "style", "off", configdir)
     args, kwargs = popen.calls[0]
     assert args == developer.command(dng, partial, "style", configdir)
     assert kwargs["stdout"] == subprocess.DEVNULL
@@ -433,12 +433,12 @@ def test_develop_calls_popen_with_command(developer, popen, dng, tmp_path):
 
 
 def test_develop_starts_new_session(developer, popen, dng, tmp_path):
-    developer.develop(dng, None, tmp_path)
+    developer.develop(dng, None, "off", tmp_path)
     assert popen.calls[0][1]["start_new_session"] is True
 
 
 def test_develop_without_style_omits_style_flag(developer, popen, dng, tmp_path):
-    developer.develop(dng, None, tmp_path)
+    developer.develop(dng, None, "off", tmp_path)
     assert "--style" not in popen.calls[0][0]
 
 
@@ -446,19 +446,19 @@ def test_develop_failure_removes_partial(developer, popen, dng, tmp_path):
     developer.clear_partial()
     partial = developer.partial_dir / "clip_0001.jpg"
     popen.process = FakeProcess(1, create=partial)
-    assert developer.develop(dng, "style", tmp_path) is None
+    assert developer.develop(dng, "style", "off", tmp_path) is None
     assert not partial.exists()
     assert not developer.output_path(dng).exists()
 
 
 def test_develop_failure_without_partial(developer, popen, dng, tmp_path):
     popen.process = FakeProcess(2)
-    assert developer.develop(dng, "style", tmp_path) is None
+    assert developer.develop(dng, "style", "off", tmp_path) is None
 
 
 def test_develop_success_code_without_file(developer, popen, dng, tmp_path):
     popen.process = FakeProcess(0)
-    assert developer.develop(dng, "style", tmp_path) is None
+    assert developer.develop(dng, "style", "off", tmp_path) is None
     assert not developer.output_path(dng).exists()
 
 
@@ -474,7 +474,7 @@ def test_develop_removes_stale_partial_before_start(developer, popen, dng, tmp_p
             return 0
 
     popen.process = Checking()
-    assert developer.develop(dng, "style", tmp_path) is None
+    assert developer.develop(dng, "style", "off", tmp_path) is None
     assert seen == [False]
 
 
@@ -482,13 +482,13 @@ def test_develop_stale_partial_not_published(developer, popen, dng, tmp_path):
     developer.clear_partial()
     (developer.partial_dir / "clip_0001.jpg").write_bytes(b"stale")
     popen.process = FakeProcess(0)
-    assert developer.develop(dng, "style", tmp_path) is None
+    assert developer.develop(dng, "style", "off", tmp_path) is None
     assert not developer.output_path(dng).exists()
 
 
 def test_develop_on_start_receives_process(developer, popen, dng, tmp_path):
     received = []
-    developer.develop(dng, "style", tmp_path, on_start=received.append)
+    developer.develop(dng, "style", "off", tmp_path, on_start=received.append)
     assert received == [popen.process]
 
 
@@ -497,6 +497,7 @@ def test_develop_on_start_called_before_wait(developer, popen, dng, tmp_path):
     developer.develop(
         dng,
         "style",
+        "off",
         tmp_path,
         on_start=lambda process: states.append(process.waited),
     )
@@ -505,14 +506,14 @@ def test_develop_on_start_called_before_wait(developer, popen, dng, tmp_path):
 
 
 def test_develop_without_on_start(developer, dng, tmp_path):
-    assert developer.develop(dng, "style", tmp_path) is None
+    assert developer.develop(dng, "style", "off", tmp_path) is None
 
 
 def test_develop_popen_oserror(settings, run, importer, dng, tmp_path):
     popen = FakePopen(error=OSError("no such file"))
     developer = Developer(settings, popen=popen, run=run, import_styles=importer)
     called = []
-    assert developer.develop(dng, "style", tmp_path, on_start=called.append) is None
+    assert developer.develop(dng, "style", "off", tmp_path, on_start=called.append) is None
     assert called == []
 
 
@@ -521,14 +522,14 @@ def test_develop_popen_oserror_leaves_no_partial(settings, run, importer, dng, t
     developer = Developer(settings, popen=popen, run=run, import_styles=importer)
     developer.clear_partial()
     (developer.partial_dir / "clip_0001.jpg").write_bytes(b"stale")
-    assert developer.develop(dng, "style", tmp_path) is None
+    assert developer.develop(dng, "style", "off", tmp_path) is None
     assert not developer.output_path(dng).exists()
 
 
 def test_develop_failure_logs_warning(developer, popen, dng, tmp_path, caplog):
     popen.process = FakeProcess(1)
     with caplog.at_level("WARNING"):
-        developer.develop(dng, "style", tmp_path)
+        developer.develop(dng, "style", "off", tmp_path)
     assert any(r.levelname == "WARNING" for r in caplog.records)
 
 
@@ -560,3 +561,17 @@ def test_clear_partial_is_repeatable(developer):
     developer.clear_partial()
     developer.clear_partial()
     assert developer.partial_dir.is_dir()
+
+
+@pytest.mark.parametrize("noise", ["off", "fast", "high"])
+def test_develop_command_is_the_same_for_every_noise(developer, popen, dng, tmp_path, noise):
+    configdir = tmp_path / "cfg"
+    developer.develop(dng, "style", noise, configdir)
+    command = popen.calls[0][0]
+    partial = developer.partial_dir / "clip_0001.jpg"
+
+    assert command == developer.command(dng, partial, "style", configdir)
+
+
+def test_develop_accepts_noise_as_third_positional(developer, popen, dng, tmp_path):
+    developer.develop(dng, None, "fast", tmp_path, on_start = None)

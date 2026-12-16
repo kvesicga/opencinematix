@@ -331,3 +331,10 @@ def test_preset_is_restored_with_its_id(restorer, camera):
     restorer.handle_stats({})
 
     assert ("preset", "vista_100") in camera.sets
+
+
+def test_noise_is_restored_like_other_menu_values(restorer, camera):
+    camera.values["noise"] = "fast"
+    restorer.handle_stats({})
+
+    assert ("noise", "fast") in camera.sets
