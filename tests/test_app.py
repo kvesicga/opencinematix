@@ -1531,9 +1531,9 @@ def test_main_wraps_display_in_async_display(app_module, hw, monkeypatch):
     captured = []
     real = app_module.MenuApp
 
-    def spy(controller, display, recorder = None):
+    def spy(controller, display, recorder = None, queue = None):
         captured.append((display, recorder))
-        return real(controller, display, recorder)
+        return real(controller, display, recorder, queue)
 
     monkeypatch.setattr(app_module, "MenuApp", spy)
     app_module.main(stopped())
@@ -1950,7 +1950,7 @@ def test_main_does_not_build_post_when_file_is_missing(app_module, hw, tmp_path)
 
 def test_main_without_post_file_menu_has_no_queue(app_module, hw, tmp_path):
     hw.pending = 5
-    app_module.main(stopped(), post_path = str(tmp_path / "missing.yaml"))
+    app_module.main(stop_on_show(hw), post_path = str(tmp_path / "missing.yaml"))
 
     assert hw.drawn == [["x0"]]
     assert hw.views == [5]
