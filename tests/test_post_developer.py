@@ -1,6 +1,8 @@
+import builtins
 import dataclasses
 import logging
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -266,9 +268,6 @@ def test_command_with_style(developer, settings, dng, tmp_path):
     partial = tmp_path / "p.jpg"
     configdir = tmp_path / "cfg" / "w0"
     assert developer.command(dng, partial, "my|style", configdir) == [
-        "nice",
-        "-n",
-        "10",
         "ionice",
         "-c",
         "3",
@@ -292,9 +291,6 @@ def test_command_without_style(developer, dng, tmp_path, style):
     partial = tmp_path / "p.jpg"
     configdir = tmp_path / "cfg" / "w0"
     assert developer.command(dng, partial, style, configdir) == [
-        "nice",
-        "-n",
-        "10",
         "ionice",
         "-c",
         "3",
@@ -323,7 +319,10 @@ def test_command_uses_settings(settings, popen, run, importer, nr, dng, tmp_path
     )
     developer = Developer(changed, popen=popen, run=run, import_styles=importer, add_nr_styles=nr)
     command = developer.command(dng, tmp_path / "p.jpg", None, tmp_path)
-    assert command[:7] == ["nice", "-n", "3", "ionice", "-c", "3", "dt"]
+    assert command[:5] == ["ionice", "-c", "3", "dt", str(dng)]
+    assert "nice" not in command
+    assert "-n" not in command
+    assert "3" not in command[:4]
     assert command[-1] == "plugins/darkroom/workflow=scene-referred"
 
 
@@ -885,12 +884,86 @@ def test_fast_command_is_plain_style(settings, popen, run, importer, nr, dng, tm
     assert style_arg(popen.calls[0][0]) == "style"
 
 
-def test_default_set_nice_and_filter_are_callable(settings, popen, run, importer, nr):
-    import post.chroma
-
+def test_default_set_nice_is_callable(settings, popen, run, importer, nr):
     developer = Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr)
-    assert developer.filter_file is post.chroma.filter_file
     assert callable(developer.set_nice)
+
+
+def test_command_has_no_nice_prefix(developer, dng, tmp_path):
+    command = developer.command(dng, tmp_path / "p.jpg", "s", tmp_path)
+    assert command[:4] == ["ionice", "-c", "3", "darktable-cli"]
+    assert "nice" not in command
+    assert "10" not in command
+
+
+def test_setup_still_sets_nice_from_settings(settings, popen, run, importer, nr):
+    levels = []
+    developer = make_fast(settings, popen, run, importer, nr, None, FakeFilter(), set_nice=levels.append)
+    developer.setup(0)
+    assert levels == [settings.nice]
+
+
+def noisy_jpeg(path):
+    rng = np.random.default_rng(5)
+    noisy = np.clip(np.full((96, 128, 3), 128.0) + rng.normal(0, 18, (96, 128, 3)), 0, 255).astype(np.uint8)
+    Image.fromarray(noisy, "RGB").save(path, quality=95, subsampling=0)
+
+
+def develop_with_jpeg(developer, popen, dng, tmp_path, source):
+    partial = developer.partial_dir / "clip_0001.jpg"
+
+    class Writer(FakeProcess):
+        def wait(self):
+            partial.write_bytes(source.read_bytes())
+            return 0
+
+    popen.process = Writer()
+    return developer.develop(dng, "style", "fast", tmp_path)
+
+
+def test_default_filter_filters_real_jpeg(settings, popen, run, importer, nr, dng, tmp_path):
+    source = tmp_path / "input.jpg"
+    noisy_jpeg(source)
+    developer = Developer(
+        settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr, set_nice=lambda n: None
+    )
+    result = develop_with_jpeg(developer, popen, dng, tmp_path, source)
+    assert result.read_bytes() != source.read_bytes()
+    assert chroma_noise(result) < chroma_noise(source) * 0.7
+
+
+def test_import_developer_does_not_import_chroma_or_cv2():
+    root = Path(__file__).resolve().parent.parent
+    out = subprocess.run(
+        [sys.executable, "-c", "import post.developer, sys; print('cv2' in sys.modules, 'post.chroma' in sys.modules)"],
+        cwd=root, capture_output=True, text=True, check=True,
+    )
+    assert out.stdout.strip() == "False False"
+
+
+def test_default_filter_import_error_keeps_unfiltered_jpeg(
+    settings, popen, run, importer, nr, dng, tmp_path, caplog, monkeypatch
+):
+    source = tmp_path / "input.jpg"
+    noisy_jpeg(source)
+    developer = Developer(
+        settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr, set_nice=lambda n: None
+    )
+    real_import = builtins.__import__
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "post.chroma" or (name == "post" and "chroma" in (fromlist or ())):
+            raise ImportError("no cv2")
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    with caplog.at_level("WARNING"):
+        result = develop_with_jpeg(developer, popen, dng, tmp_path, source)
+
+    assert result == settings.media / "JPEG" / "clip_0001.jpg"
+    assert result.read_bytes() == source.read_bytes()
+    assert not (developer.partial_dir / "clip_0001.jpg").exists()
+    assert any(r.levelno == logging.WARNING for r in caplog.records)
 
 
 def chroma_noise(path):

@@ -303,3 +303,42 @@ def test_main_returns_nonzero_when_filter_file_raises(source, tmp_path, monkeypa
 
     monkeypatch.setattr("post.chroma.filter_file", boom)
     assert main([str(source), str(tmp_path / "out.jpg")]) != 0
+
+
+@pytest.mark.parametrize("mode", [0o644, 0o640])
+def test_filter_file_in_place_keeps_file_mode(source, mode):
+    source.chmod(mode)
+    chroma.filter_file(source, source)
+    assert source.stat().st_mode & 0o777 == mode
+
+
+def srgb_profile():
+    from PIL import ImageCms
+
+    return ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+
+
+def test_filter_file_keeps_icc_profile(tmp_path):
+    profile = srgb_profile()
+    src = tmp_path / "icc.jpg"
+    Image.new("RGB", (64, 48), (120, 80, 60)).save(src, quality=90, icc_profile=profile)
+    out = tmp_path / "out.jpg"
+    chroma.filter_file(src, out)
+    with Image.open(out) as img:
+        assert img.info.get("icc_profile") == profile
+
+
+def test_filter_file_in_place_keeps_icc_profile(tmp_path):
+    profile = srgb_profile()
+    src = tmp_path / "icc.jpg"
+    Image.new("RGB", (64, 48), (120, 80, 60)).save(src, quality=90, icc_profile=profile)
+    chroma.filter_file(src, src)
+    with Image.open(src) as img:
+        assert img.info.get("icc_profile") == profile
+
+
+def test_filter_file_without_icc_writes_none(source, tmp_path):
+    out = tmp_path / "out.jpg"
+    chroma.filter_file(source, out)
+    with Image.open(out) as img:
+        assert "icc_profile" not in img.info

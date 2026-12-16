@@ -22,8 +22,9 @@ def wait_for(predicate, timeout = WAIT):
 
 
 class FakeProcess:
-    def __init__(self, pid):
+    def __init__(self, pid, returncode = None):
         self.pid = pid
+        self.returncode = returncode
 
 
 class FakeFinder:
@@ -583,6 +584,33 @@ def test_finished_process_is_not_signalled_on_pause(build, kill):
     queue.resume()
 
     assert kill.count() == 0
+
+
+def test_pause_skips_reaped_process_but_signals_running(build, kill):
+    queue, finder, developer = build(developer = FakeDeveloper(hold = True), workers = 2)
+    queue.submit(job(1))
+    queue.submit(job(2))
+    assert wait_for(lambda: len(developer.started) == 2)
+    developer.processes[1].returncode = 0
+
+    queue.pause()
+
+    assert kill.sent(signal.SIGSTOP) == [developer.processes[2].pid]
+    developer.release.set()
+
+
+def test_close_skips_reaped_process_but_signals_running(build, kill):
+    queue, finder, developer = build(developer = FakeDeveloper(hold = True), workers = 2)
+    queue.submit(job(1))
+    queue.submit(job(2))
+    assert wait_for(lambda: len(developer.started) == 2)
+    developer.processes[1].returncode = 0
+    developer.release.set()
+
+    queue.close()
+
+    assert kill.sent(signal.SIGTERM) == [developer.processes[2].pid]
+    assert kill.sent(signal.SIGCONT) == [developer.processes[2].pid]
 
 
 def test_close_drops_waiting_jobs(build, kill, caplog):
