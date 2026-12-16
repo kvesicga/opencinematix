@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from post import styles as styles_module
 from post.styles import decode, import_styles, read_style
 
 STYLES_DIR = Path(__file__).resolve().parent.parent / "post" / "styles" / "t3mujinpack"
@@ -330,5 +331,273 @@ def test_import_is_committed(db_path):
     con = sqlite3.connect(db_path)
     try:
         assert con.execute("SELECT COUNT(*) FROM styles").fetchone()[0] == 1
+    finally:
+        con.close()
+
+
+def add_nr_styles(*args):
+    return styles_module.add_nr_styles(*args)
+
+
+NR_NAME = "wavelets: chroma only"
+PRESET = dict(
+    op_version=11,
+    op_params=b"\x01\x02\x03\x04",
+    enabled=1,
+    blendop_params=b"\x0a\x0b",
+    blendop_version=13,
+    multi_priority=0,
+)
+ITEM_SQL = (
+    "SELECT num, module, operation, op_params, enabled, blendop_params, "
+    "blendop_version, multi_priority, multi_name FROM style_items "
+    "WHERE styleid = (SELECT id FROM styles WHERE name = ?) ORDER BY num"
+)
+
+
+def add_preset(path, name=NR_NAME, operation="denoiseprofile", **changes):
+    values = {**PRESET, **changes}
+    con = sqlite3.connect(path)
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS presets (name VARCHAR, description VARCHAR, "
+        "operation VARCHAR, op_version INTEGER, op_params BLOB, enabled INTEGER, "
+        "blendop_params BLOB, blendop_version INTEGER, multi_priority INTEGER, "
+        "multi_name VARCHAR(256), model, maker, lens, iso_min, writeprotect, "
+        "autoapply, filter, def, format)"
+    )
+    con.execute(
+        "INSERT INTO presets (name, description, operation, op_version, op_params, "
+        "enabled, blendop_params, blendop_version, multi_priority, multi_name, "
+        "writeprotect, autoapply) VALUES (?, 'd', ?, ?, ?, ?, ?, ?, ?, NULL, 1, 0)",
+        (
+            name,
+            operation,
+            values["op_version"],
+            values["op_params"],
+            values["enabled"],
+            values["blendop_params"],
+            values["blendop_version"],
+            values["multi_priority"],
+        ),
+    )
+    con.commit()
+    con.close()
+
+
+def add_style(path, name, nums):
+    con = sqlite3.connect(path)
+    cursor = con.execute(
+        "INSERT INTO styles (name, description, iop_list) VALUES (?, 'desc', NULL)",
+        (name,),
+    )
+    for num in nums:
+        con.execute(
+            "INSERT INTO style_items (styleid, num, module, operation, op_params, "
+            "enabled, blendop_params, blendop_version, multi_priority, multi_name) "
+            "VALUES (?, ?, ?, ?, ?, 1, ?, 9, 2, ?)",
+            (cursor.lastrowid, num, num + 20, f"op{num}", bytes([num, 7]), bytes([num]), f"m{num}"),
+        )
+    con.commit()
+    con.close()
+
+
+@pytest.fixture
+def nr_db(db_path):
+    add_preset(db_path)
+    return db_path
+
+
+def test_nr_returns_true(nr_db):
+    add_style(nr_db, "a", [1])
+
+    assert add_nr_styles(nr_db, ["a"]) is True
+
+
+def test_nr_adds_item_with_preset_values(nr_db):
+    add_style(nr_db, "a", [1, 4])
+
+    add_nr_styles(nr_db, ["a"])
+
+    rows = query(nr_db, ITEM_SQL, ("a | NR",))
+    assert len(rows) == 3
+    assert rows[-1] == (
+        5,
+        11,
+        "denoiseprofile",
+        PRESET["op_params"],
+        1,
+        PRESET["blendop_params"],
+        13,
+        0,
+        "",
+    )
+
+
+def test_nr_multi_name_is_empty_string_not_null(nr_db):
+    add_style(nr_db, "a", [1])
+
+    add_nr_styles(nr_db, ["a"])
+
+    assert query(nr_db, ITEM_SQL, ("a | NR",))[-1][8] == ""
+    assert query(nr_db, ITEM_SQL, ("opencinematix | NR",))[-1][8] == ""
+
+
+def test_nr_copies_source_items_unchanged(nr_db):
+    add_style(nr_db, "a", [1, 4])
+
+    add_nr_styles(nr_db, ["a"])
+
+    assert query(nr_db, ITEM_SQL, ("a | NR",))[:2] == query(nr_db, ITEM_SQL, ("a",))
+
+
+def test_nr_num_uses_max_not_count(nr_db):
+    add_style(nr_db, "a", [2, 9, 3])
+
+    add_nr_styles(nr_db, ["a"])
+
+    assert query(nr_db, ITEM_SQL, ("a | NR",))[-1][0] == 10
+
+
+def test_nr_style_without_items_gets_num_zero(nr_db):
+    add_style(nr_db, "a", [])
+
+    add_nr_styles(nr_db, ["a"])
+
+    rows = query(nr_db, ITEM_SQL, ("a | NR",))
+    assert [r[0] for r in rows] == [0]
+
+
+def test_nr_copies_description(nr_db):
+    add_style(nr_db, "a", [1])
+
+    add_nr_styles(nr_db, ["a"])
+
+    assert query(nr_db, "SELECT description FROM styles WHERE name = 'a | NR'") == [("desc",)]
+
+
+def test_nr_base_style_has_only_the_item(nr_db):
+    add_style(nr_db, "a", [1])
+
+    add_nr_styles(nr_db, ["a"])
+
+    rows = query(nr_db, ITEM_SQL, ("opencinematix | NR",))
+    assert len(rows) == 1
+    assert rows[0][:3] == (0, 11, "denoiseprofile")
+    assert rows[0][3] == PRESET["op_params"]
+
+
+def test_nr_base_style_written_without_names(nr_db):
+    assert add_nr_styles(nr_db, []) is True
+
+    assert len(query(nr_db, ITEM_SQL, ("opencinematix | NR",))) == 1
+    assert query(nr_db, "SELECT COUNT(*) FROM styles")[0][0] == 1
+
+
+def test_nr_several_names(nr_db):
+    add_style(nr_db, "a", [1])
+    add_style(nr_db, "b", [1, 2, 3])
+
+    add_nr_styles(nr_db, ["a", "b"])
+
+    assert len(query(nr_db, ITEM_SQL, ("a | NR",))) == 2
+    assert len(query(nr_db, ITEM_SQL, ("b | NR",))) == 4
+    assert query(nr_db, "SELECT COUNT(*) FROM styles")[0][0] == 5
+
+
+def test_nr_twice_has_no_duplicates(nr_db):
+    add_style(nr_db, "a", [1, 2])
+    add_nr_styles(nr_db, ["a"])
+    first = query(nr_db, "SELECT COUNT(*) FROM style_items")[0][0]
+
+    add_nr_styles(nr_db, ["a"])
+
+    assert query(nr_db, "SELECT COUNT(*) FROM styles")[0][0] == 3
+    assert query(nr_db, "SELECT COUNT(*) FROM style_items")[0][0] == first
+    assert len(query(nr_db, ITEM_SQL, ("a | NR",))) == 3
+    assert len(query(nr_db, ITEM_SQL, ("opencinematix | NR",))) == 1
+    orphans = query(
+        nr_db,
+        "SELECT COUNT(*) FROM style_items WHERE styleid NOT IN (SELECT id FROM styles)",
+    )
+    assert orphans[0][0] == 0
+
+
+def test_nr_replaces_stale_nr_style(nr_db):
+    add_style(nr_db, "a", [1])
+    add_style(nr_db, "a | NR", [5, 6, 7])
+
+    add_nr_styles(nr_db, ["a"])
+
+    rows = query(nr_db, ITEM_SQL, ("a | NR",))
+    assert [r[2] for r in rows] == ["op1", "denoiseprofile"]
+    assert query(nr_db, "SELECT COUNT(*) FROM styles WHERE name = 'a | NR'")[0][0] == 1
+
+
+def test_nr_leaves_source_styles_untouched(nr_db):
+    add_style(nr_db, "a", [1, 2])
+    before_styles = query(nr_db, "SELECT * FROM styles WHERE name = 'a'")
+    before_items = query(nr_db, "SELECT * FROM style_items WHERE styleid = ?", (before_styles[0][0],))
+
+    add_nr_styles(nr_db, ["a"])
+    add_nr_styles(nr_db, ["a"])
+
+    assert query(nr_db, "SELECT * FROM styles WHERE name = 'a'") == before_styles
+    assert (
+        query(nr_db, "SELECT * FROM style_items WHERE styleid = ?", (before_styles[0][0],))
+        == before_items
+    )
+
+
+def test_nr_missing_preset_returns_false_and_writes_nothing(db_path):
+    add_preset(db_path, name="other")
+    add_style(db_path, "a", [1])
+
+    assert add_nr_styles(db_path, ["a"]) is False
+
+    assert query(db_path, "SELECT name FROM styles") == [("a",)]
+    assert query(db_path, "SELECT COUNT(*) FROM style_items")[0][0] == 1
+
+
+def test_nr_preset_of_other_operation_is_ignored(db_path):
+    add_preset(db_path, operation="exposure")
+    add_style(db_path, "a", [1])
+
+    assert add_nr_styles(db_path, ["a"]) is False
+
+    assert query(db_path, "SELECT COUNT(*) FROM styles")[0][0] == 1
+
+
+def test_nr_empty_presets_table_returns_false(db_path):
+    add_preset(db_path)
+    con = sqlite3.connect(db_path)
+    con.execute("DELETE FROM presets")
+    con.commit()
+    con.close()
+
+    assert add_nr_styles(db_path, []) is False
+    assert query(db_path, "SELECT COUNT(*) FROM styles")[0][0] == 0
+
+
+def test_nr_picks_right_preset_among_others(db_path):
+    add_preset(db_path, name="wavelets: coarse", op_version=3, op_params=b"x")
+    add_preset(db_path)
+    add_preset(db_path, name=NR_NAME, operation="other", op_version=4, op_params=b"y")
+    add_style(db_path, "a", [1])
+
+    add_nr_styles(db_path, ["a"])
+
+    row = query(db_path, ITEM_SQL, ("a | NR",))[-1]
+    assert row[1] == 11
+    assert row[3] == PRESET["op_params"]
+
+
+def test_nr_is_committed(nr_db):
+    add_style(nr_db, "a", [1])
+
+    add_nr_styles(nr_db, ["a"])
+
+    con = sqlite3.connect(nr_db)
+    try:
+        assert con.execute("SELECT COUNT(*) FROM styles").fetchone()[0] == 3
     finally:
         con.close()

@@ -72,12 +72,23 @@ class FakeRun:
 
 
 class FakeImport:
-    def __init__(self):
+    def __init__(self, names=None):
         self.calls = []
+        self.names = names if names is not None else []
 
     def __call__(self, db_path, paths):
         self.calls.append((db_path, list(paths)))
-        return []
+        return list(self.names)
+
+
+class FakeNR:
+    def __init__(self, result=True):
+        self.calls = []
+        self.result = result
+
+    def __call__(self, db_path, names):
+        self.calls.append((db_path, list(names)))
+        return self.result
 
 
 @pytest.fixture
@@ -124,8 +135,13 @@ def importer():
 
 
 @pytest.fixture
-def developer(settings, popen, run, importer):
-    return Developer(settings, popen=popen, run=run, import_styles=importer)
+def nr():
+    return FakeNR()
+
+
+@pytest.fixture
+def developer(settings, popen, run, importer, nr):
+    return Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr)
 
 
 @pytest.fixture
@@ -278,11 +294,11 @@ def test_command_keeps_full_resolution(developer, dng, tmp_path):
     assert "--height" not in command
 
 
-def test_command_uses_settings(settings, popen, run, importer, dng, tmp_path):
+def test_command_uses_settings(settings, popen, run, importer, nr, dng, tmp_path):
     changed = dataclasses.replace(
         settings, nice=3, darktable="dt", workflow="scene-referred"
     )
-    developer = Developer(changed, popen=popen, run=run, import_styles=importer)
+    developer = Developer(changed, popen=popen, run=run, import_styles=importer, add_nr_styles=nr)
     command = developer.command(dng, tmp_path / "p.jpg", None, tmp_path)
     assert command[:7] == ["nice", "-n", "3", "ionice", "-c", "3", "dt"]
     assert command[-1] == "plugins/darkroom/workflow=scene-referred"
@@ -317,11 +333,11 @@ def test_setup_ignores_init_return_code(developer, importer):
     assert len(importer.calls) == 1
 
 
-def test_setup_init_timeout_is_logged_and_raised(settings, popen, importer, caplog):
+def test_setup_init_timeout_is_logged_and_raised(settings, popen, importer, nr, caplog):
     def run(args, **kwargs):
         raise subprocess.TimeoutExpired(args, kwargs.get("timeout", 60))
 
-    developer = Developer(settings, popen=popen, run=run, import_styles=importer)
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr)
     with caplog.at_level("WARNING"):
         with pytest.raises(subprocess.TimeoutExpired):
             developer.setup(0)
@@ -369,7 +385,7 @@ def test_setup_imports_even_when_db_exists(developer, settings, importer):
     assert len(importer.calls) == 1
 
 
-def test_setup_imports_after_init(settings, popen, styles_dir):
+def test_setup_imports_after_init(settings, popen, nr, styles_dir):
     order = []
     run = FakeRun(on_call=lambda: order.append("init"))
 
@@ -377,15 +393,15 @@ def test_setup_imports_after_init(settings, popen, styles_dir):
         order.append("import")
         return []
 
-    Developer(settings, popen=popen, run=run, import_styles=importer).setup(0)
+    Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr).setup(0)
     assert order == ["init", "import"]
 
 
-def test_setup_with_no_styles(settings, popen, run, importer, tmp_path):
+def test_setup_with_no_styles(settings, popen, run, importer, nr, tmp_path):
     empty = tmp_path / "empty"
     empty.mkdir()
     changed = dataclasses.replace(settings, styles=empty)
-    Developer(changed, popen=popen, run=run, import_styles=importer).setup(0)
+    Developer(changed, popen=popen, run=run, import_styles=importer, add_nr_styles=nr).setup(0)
     assert importer.calls[0][1] == []
 
 
@@ -509,17 +525,17 @@ def test_develop_without_on_start(developer, dng, tmp_path):
     assert developer.develop(dng, "style", "off", tmp_path) is None
 
 
-def test_develop_popen_oserror(settings, run, importer, dng, tmp_path):
+def test_develop_popen_oserror(settings, run, importer, nr, dng, tmp_path):
     popen = FakePopen(error=OSError("no such file"))
-    developer = Developer(settings, popen=popen, run=run, import_styles=importer)
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr)
     called = []
     assert developer.develop(dng, "style", "off", tmp_path, on_start=called.append) is None
     assert called == []
 
 
-def test_develop_popen_oserror_leaves_no_partial(settings, run, importer, dng, tmp_path):
+def test_develop_popen_oserror_leaves_no_partial(settings, run, importer, nr, dng, tmp_path):
     popen = FakePopen(error=FileNotFoundError("darktable-cli"))
-    developer = Developer(settings, popen=popen, run=run, import_styles=importer)
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr)
     developer.clear_partial()
     (developer.partial_dir / "clip_0001.jpg").write_bytes(b"stale")
     assert developer.develop(dng, "style", "off", tmp_path) is None
@@ -563,8 +579,8 @@ def test_clear_partial_is_repeatable(developer):
     assert developer.partial_dir.is_dir()
 
 
-@pytest.mark.parametrize("noise", ["off", "fast", "high"])
-def test_develop_command_is_the_same_for_every_noise(developer, popen, dng, tmp_path, noise):
+@pytest.mark.parametrize("noise", ["off", "fast"])
+def test_develop_command_is_unchanged_for_off_and_fast(developer, popen, dng, tmp_path, noise):
     configdir = tmp_path / "cfg"
     developer.develop(dng, "style", noise, configdir)
     command = popen.calls[0][0]
@@ -575,3 +591,131 @@ def test_develop_command_is_the_same_for_every_noise(developer, popen, dng, tmp_
 
 def test_develop_accepts_noise_as_third_positional(developer, popen, dng, tmp_path):
     developer.develop(dng, None, "fast", tmp_path, on_start = None)
+
+
+def style_arg(command):
+    return command[command.index("--style") + 1] if "--style" in command else None
+
+
+def test_setup_calls_add_nr_styles_with_imported_names(settings, popen, run, nr):
+    importer = FakeImport(names=["s1", "s2"])
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr)
+
+    configdir = developer.setup(0)
+
+    assert nr.calls == [(configdir / "data.db", ["s1", "s2"])]
+
+
+def test_setup_calls_add_nr_styles_after_import(settings, popen, run, styles_dir):
+    order = []
+
+    def importer(db_path, paths):
+        order.append("import")
+        return ["s"]
+
+    def nr(db_path, names):
+        order.append("nr")
+        return True
+
+    Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=nr).setup(0)
+
+    assert order == ["import", "nr"]
+
+
+def test_high_uses_nr_style(settings, popen, run, dng, tmp_path):
+    importer = FakeImport(names=["style"])
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=FakeNR(True))
+    configdir = developer.setup(0)
+
+    developer.develop(dng, "style", "high", configdir)
+
+    assert style_arg(popen.calls[0][0]) == "style | NR"
+
+
+def test_high_without_style_uses_base_nr_style(developer, popen, dng):
+    configdir = developer.setup(0)
+
+    developer.develop(dng, None, "high", configdir)
+
+    assert style_arg(popen.calls[0][0]) == "opencinematix | NR"
+
+
+def test_high_command_differs_only_in_style(developer, popen, dng):
+    configdir = developer.setup(0)
+    partial = developer.partial_dir / "clip_0001.jpg"
+
+    developer.develop(dng, "style", "high", configdir)
+
+    assert popen.calls[0][0] == developer.command(dng, partial, "style | NR", configdir)
+
+
+@pytest.mark.parametrize("noise", ["off", "fast"])
+def test_off_and_fast_ignore_nr_style(developer, popen, dng, noise):
+    configdir = developer.setup(0)
+    partial = developer.partial_dir / "clip_0001.jpg"
+
+    developer.develop(dng, "style", noise, configdir)
+    developer.develop(dng, None, noise, configdir)
+
+    assert popen.calls[0][0] == developer.command(dng, partial, "style", configdir)
+    assert popen.calls[1][0] == developer.command(dng, partial, None, configdir)
+
+
+def test_high_without_nr_falls_back_to_plain_style(settings, popen, run, importer, dng, caplog):
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=FakeNR(False))
+    configdir = developer.setup(0)
+
+    with caplog.at_level("WARNING"):
+        developer.develop(dng, "style", "high", configdir)
+
+    assert style_arg(popen.calls[0][0]) == "style"
+    assert any(r.levelname == "WARNING" for r in caplog.records)
+
+
+def test_high_without_nr_and_without_style_has_no_style(settings, popen, run, importer, dng, caplog):
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer, add_nr_styles=FakeNR(False))
+    configdir = developer.setup(0)
+
+    with caplog.at_level("WARNING"):
+        developer.develop(dng, None, "high", configdir)
+
+    assert "--style" not in popen.calls[0][0]
+    assert any(r.levelname == "WARNING" for r in caplog.records)
+
+
+def test_high_without_setup_falls_back_with_warning(developer, popen, dng, tmp_path, caplog):
+    with caplog.at_level("WARNING"):
+        developer.develop(dng, "style", "high", tmp_path / "never_setup")
+
+    assert style_arg(popen.calls[0][0]) == "style"
+    assert any(r.levelname == "WARNING" for r in caplog.records)
+
+
+def test_nr_availability_is_per_configdir(settings, popen, run, importer, dng):
+    results = iter([True, False])
+    developer = Developer(
+        settings, popen=popen, run=run, import_styles=importer,
+        add_nr_styles=lambda db_path, names: next(results),
+    )
+    first = developer.setup(0)
+    second = developer.setup(1)
+
+    developer.develop(dng, "style", "high", first)
+    developer.develop(dng, "style", "high", second)
+
+    assert style_arg(popen.calls[0][0]) == "style | NR"
+    assert style_arg(popen.calls[1][0]) == "style"
+
+
+def test_setup_again_updates_nr_availability(settings, popen, run, importer, dng):
+    results = iter([False, True])
+    developer = Developer(
+        settings, popen=popen, run=run, import_styles=importer,
+        add_nr_styles=lambda db_path, names: next(results),
+    )
+    configdir = developer.setup(0)
+    developer.setup(0)
+
+    developer.develop(dng, "style", "high", configdir)
+
+    assert style_arg(popen.calls[0][0]) == "style | NR"
