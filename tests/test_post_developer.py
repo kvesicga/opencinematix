@@ -315,14 +315,14 @@ def test_command_keeps_full_resolution(developer, dng, tmp_path):
 
 def test_command_uses_settings(settings, popen, run, importer, nr, dng, tmp_path):
     changed = dataclasses.replace(
-        settings, nice=3, darktable="dt", workflow="scene-referred"
+        settings, nice=7, darktable="dt", workflow="scene-referred"
     )
     developer = Developer(changed, popen=popen, run=run, import_styles=importer, add_nr_styles=nr)
     command = developer.command(dng, tmp_path / "p.jpg", None, tmp_path)
     assert command[:5] == ["ionice", "-c", "3", "dt", str(dng)]
     assert "nice" not in command
     assert "-n" not in command
-    assert "3" not in command[:4]
+    assert "7" not in command
     assert command[-1] == "plugins/darkroom/workflow=scene-referred"
 
 
