@@ -1,11 +1,14 @@
 import argparse
+import os
 import sys
+import tempfile
+from pathlib import Path
 
 import cv2
 import numpy as np
 from PIL import Image
 
-cv2.setNumThreads(2)
+cv2.setNumThreads(1)
 
 
 def reduce_chroma(image, scale = 4, radius = 2, eps = 50.0):
@@ -36,6 +39,24 @@ def reduce_chroma(image, scale = 4, radius = 2, eps = 50.0):
     return Image.fromarray(cv2.cvtColor(out, cv2.COLOR_YCrCb2RGB), "RGB")
 
 
+def filter_file(src, dst, scale = 4, radius = 2, eps = 50.0, quality = 95):
+    with Image.open(src) as source:
+        exif = source.info.get("exif")
+        result = reduce_chroma(source.convert("RGB"), scale, radius, eps)
+    options = {"quality": quality, "subsampling": 0}
+    if exif:
+        options["exif"] = exif
+    dst = Path(dst)
+    handle, name = tempfile.mkstemp(dir = dst.parent, prefix = f".{dst.name}.", suffix = ".tmp")
+    os.close(handle)
+    try:
+        result.save(name, "JPEG", **options)
+        os.replace(name, dst)
+    except BaseException:
+        Path(name).unlink(missing_ok = True)
+        raise
+
+
 def main(argv = None):
     parser = argparse.ArgumentParser(description = "Guided chroma noise reduction")
     parser.add_argument("input")
@@ -46,13 +67,7 @@ def main(argv = None):
     parser.add_argument("--quality", type = int, default = 95)
     args = parser.parse_args(argv)
     try:
-        with Image.open(args.input) as source:
-            exif = source.info.get("exif")
-            result = reduce_chroma(source.convert("RGB"), args.scale, args.radius, args.eps)
-        options = {"quality": args.quality, "subsampling": 0}
-        if exif:
-            options["exif"] = exif
-        result.save(args.output, "JPEG", **options)
+        filter_file(args.input, args.output, args.scale, args.radius, args.eps, args.quality)
     except Exception as error:
         print(f"chroma: {error}", file = sys.stderr)
         return 1

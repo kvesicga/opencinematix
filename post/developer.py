@@ -2,20 +2,29 @@ import logging
 import os
 import shutil
 import subprocess
+import threading
 
+from post import chroma
 from post import styles as styles_module
 
 logger = logging.getLogger(__name__)
 
 
+def default_set_nice(level):
+    os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), level)
+
+
 class Developer:
     def __init__(self, settings, popen = subprocess.Popen, run = subprocess.run, import_styles = styles_module.import_styles,
-                 add_nr_styles = styles_module.add_nr_styles):
+                 add_nr_styles = styles_module.add_nr_styles, filter_file = chroma.filter_file,
+                 set_nice = default_set_nice):
         self.settings = settings
         self.popen = popen
         self.run = run
         self.import_styles = import_styles
         self.add_nr_styles = add_nr_styles
+        self.filter_file = filter_file
+        self.set_nice = set_nice
         self.nr_available = {}
 
     @property
@@ -43,6 +52,10 @@ class Developer:
         )
 
     def setup(self, worker):
+        try:
+            self.set_nice(self.settings.nice)
+        except OSError as error:
+            logger.warning("could not set nice level: %s", error)
         configdir = self.settings.configdir / f"w{worker}"
         configdir.mkdir(parents = True, exist_ok = True)
         if not (configdir / "data.db").exists():
@@ -85,6 +98,12 @@ class Developer:
             on_start(process)
         returncode = process.wait()
         if returncode == 0 and partial.exists():
+            if noise == "fast":
+                c = self.settings.chroma
+                try:
+                    self.filter_file(partial, partial, c.scale, c.radius, c.eps, c.quality)
+                except Exception as error:
+                    logger.warning("chroma filter failed for %s: %s", dng, error)
             os.replace(partial, final)
             return final
         logger.warning("development of %s failed (code %s)", dng, returncode)
