@@ -1,4 +1,5 @@
 import logging
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +12,7 @@ from post.queue import Job
 class FakeRecorder:
     def __init__(self, state = IDLE):
         self.state = state
+        self.photo_recorded = False
         self.listeners = []
 
     def add_listener(self, callback):
@@ -93,9 +95,10 @@ def coordinator(recorder, queue, camera, registry, clock):
     return Coordinator(recorder, queue, camera, registry, clock)
 
 
-def shoot(recorder, clock, start = 100.0, end = 101.5):
+def shoot(recorder, clock, start = 100.0, end = 101.5, recorded = True):
     clock.now = start
     recorder.change(PHOTO)
+    recorder.photo_recorded = recorded
     clock.now = end
     recorder.change(IDLE)
 
@@ -143,15 +146,111 @@ def test_look_is_read_from_look_parameter(coordinator, recorder, camera, clock):
     assert camera.requests == ["look"]
 
 
-def test_look_is_read_when_photo_ends(coordinator, recorder, queue, camera, clock):
+def test_look_is_read_when_photo_begins(coordinator, recorder, queue, camera, clock):
     camera.look = "warm"
     clock.now = 100.0
     recorder.change(PHOTO)
     camera.look = "mono"
     clock.now = 102.0
+    recorder.photo_recorded = True
     recorder.change(IDLE)
 
-    assert queue.calls == [("submit", Job(100.0, 102.0, "mono-style"))]
+    assert queue.calls == [("submit", Job(100.0, 102.0, "warm-style"))]
+
+
+def test_look_change_to_off_during_photo_does_not_matter(coordinator, recorder, queue, camera, clock):
+    camera.look = "warm"
+    recorder.change(PHOTO)
+    camera.look = "off"
+    recorder.photo_recorded = True
+    recorder.change(IDLE)
+
+    assert [call[0] for call in queue.calls] == ["submit"]
+
+
+def test_look_off_at_start_but_changed_later_submits_nothing(coordinator, recorder, queue, camera, clock):
+    camera.look = "off"
+    recorder.change(PHOTO)
+    camera.look = "warm"
+    recorder.photo_recorded = True
+    recorder.change(IDLE)
+
+    assert queue.calls == []
+
+
+def test_look_is_read_once_per_photo(coordinator, recorder, camera, clock):
+    shoot(recorder, clock)
+    shoot(recorder, clock)
+
+    assert camera.requests == ["look", "look"]
+
+
+def test_camera_error_at_end_only_does_not_matter(coordinator, recorder, queue, camera, clock):
+    camera.look = "warm"
+    recorder.change(PHOTO)
+    camera.error = RuntimeError("redis down")
+    recorder.photo_recorded = True
+    recorder.change(IDLE)
+
+    assert [call[0] for call in queue.calls] == ["submit"]
+
+
+def test_camera_error_at_start_gives_no_job_even_if_fixed_later(
+    coordinator, recorder, queue, camera, clock
+):
+    camera.error = RuntimeError("redis down")
+    recorder.change(PHOTO)
+    camera.error = None
+    camera.look = "warm"
+    recorder.photo_recorded = True
+    recorder.change(IDLE)
+
+    assert queue.calls == []
+
+
+def test_failed_look_read_does_not_reuse_earlier_look(coordinator, recorder, queue, camera, clock):
+    camera.look = "warm"
+    shoot(recorder, clock, 1.0, 2.0)
+    queue.calls.clear()
+    camera.error = RuntimeError("redis down")
+    shoot(recorder, clock, 3.0, 4.0)
+
+    assert queue.calls == []
+
+
+def test_photo_not_recorded_submits_nothing(coordinator, recorder, queue, camera, clock):
+    camera.look = "warm"
+    shoot(recorder, clock, recorded = False)
+
+    assert queue.calls == []
+
+
+def test_photo_recorded_is_read_when_photo_ends(coordinator, recorder, queue, camera, clock):
+    camera.look = "warm"
+    recorder.photo_recorded = True
+    recorder.change(PHOTO)
+    recorder.photo_recorded = False
+    recorder.change(IDLE)
+
+    assert queue.calls == []
+
+
+def test_unrecorded_photo_does_not_stop_later_photos(coordinator, recorder, queue, camera, clock):
+    camera.look = "warm"
+    shoot(recorder, clock, 1.0, 2.0, recorded = False)
+    shoot(recorder, clock, 3.0, 4.0)
+
+    assert queue.calls == [("submit", Job(3.0, 4.0, "warm-style"))]
+
+
+def test_recorded_photo_turning_into_video_submits_nothing(coordinator, recorder, queue, camera, clock):
+    camera.look = "warm"
+    recorder.change(PHOTO)
+    recorder.photo_recorded = True
+    recorder.change(VIDEO)
+    recorder.change(IDLE)
+
+    assert queue.calls == [("pause",), ("resume",)]
 
 
 def test_start_time_is_taken_when_photo_begins(coordinator, recorder, queue, camera, clock):
@@ -159,6 +258,7 @@ def test_start_time_is_taken_when_photo_begins(coordinator, recorder, queue, cam
     clock.now = 50.0
     recorder.change(PHOTO)
     clock.now = 75.0
+    recorder.photo_recorded = True
     recorder.change(IDLE)
 
     assert queue.calls[0][1].start == 50.0
@@ -297,8 +397,17 @@ def test_idle_to_photo_does_not_touch_queue(coordinator, recorder, queue):
     assert queue.calls == []
 
 
-def test_photo_does_not_read_camera_until_it_ends(coordinator, recorder, camera):
+def test_photo_reads_look_when_it_begins(coordinator, recorder, camera):
     recorder.change(PHOTO)
+
+    assert camera.requests == ["look"]
+
+
+def test_photo_end_does_not_read_look(coordinator, recorder, camera):
+    recorder.change(PHOTO)
+    camera.requests.clear()
+    recorder.photo_recorded = True
+    recorder.change(IDLE)
 
     assert camera.requests == []
 
@@ -332,6 +441,7 @@ def test_repeated_photo_keeps_first_start_time(coordinator, recorder, queue, cam
     clock.now = 2.0
     recorder.change(PHOTO)
     clock.now = 3.0
+    recorder.photo_recorded = True
     recorder.change(IDLE)
 
     assert queue.calls == [("submit", Job(1.0, 3.0, "warm-style"))]
@@ -344,3 +454,67 @@ def test_pause_resume_cycle_repeats(coordinator, recorder, queue):
     recorder.change(IDLE)
 
     assert queue.calls == [("pause",), ("resume",), ("pause",), ("resume",)]
+
+
+class BlockingCamera(FakeCamera):
+    def __init__(self):
+        super().__init__("warm")
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def get(self, parameter):
+        self.entered.set()
+        assert self.release.wait(5.0)
+        return super().get(parameter)
+
+
+def test_listener_calls_are_serialised(recorder, queue, registry, clock):
+    camera = BlockingCamera()
+    Coordinator(recorder, queue, camera, registry, clock)
+    recorder.state = PHOTO
+    listener = recorder.listeners[0]
+    first = threading.Thread(target = listener)
+    second = threading.Thread(target = listener)
+
+    first.start()
+    assert camera.entered.wait(2.0)
+    second.start()
+    second.join(0.2)
+    blocked = second.is_alive()
+    camera.release.set()
+    first.join(5.0)
+    second.join(5.0)
+
+    assert blocked
+
+
+def test_concurrent_listener_calls_submit_once_per_photo(
+    coordinator, recorder, queue, camera, clock
+):
+    camera.look = "warm"
+    listener = recorder.listeners[0]
+    iterations = 200
+
+    def both():
+        barrier = threading.Barrier(2)
+
+        def call():
+            barrier.wait()
+            listener()
+
+        threads = [threading.Thread(target = call) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(5.0)
+
+    for _ in range(iterations):
+        recorder.state = PHOTO
+        both()
+        recorder.state = IDLE
+        recorder.photo_recorded = True
+        both()
+
+    submits = [call for call in queue.calls if call[0] == "submit"]
+    assert len(submits) == iterations
+    assert len(queue.calls) == iterations
