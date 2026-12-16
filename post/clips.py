@@ -19,7 +19,7 @@ def parse_folder(name):
         seconds = time.mktime(time.strptime(match.group(1), STAMP_FORMAT))
     except (ValueError, OverflowError):
         return None
-    return seconds, int(match.group(2))
+    return seconds, int(match.group(3))
 
 
 class ClipFinder:
