@@ -43,12 +43,17 @@ class Developer:
         configdir = self.settings.configdir / f"w{worker}"
         configdir.mkdir(parents = True, exist_ok = True)
         if not (configdir / "data.db").exists():
-            self.run(
-                [self.settings.darktable, "/nonexistent.dng", str(configdir / "init.jpg"),
-                 "--core", "--configdir", str(configdir), "--library", ":memory:"],
-                stdout = subprocess.DEVNULL,
-                stderr = subprocess.DEVNULL,
-            )
+            try:
+                self.run(
+                    [self.settings.darktable, "/nonexistent.dng", str(configdir / "init.jpg"),
+                     "--core", "--configdir", str(configdir), "--library", ":memory:"],
+                    stdout = subprocess.DEVNULL,
+                    stderr = subprocess.DEVNULL,
+                    timeout = 60,
+                )
+            except subprocess.TimeoutExpired:
+                logger.warning("darktable init timed out for worker %s", worker)
+                raise
         self.import_styles(configdir / "data.db", sorted(self.settings.styles.rglob("*.dtstyle")))
         return configdir
 

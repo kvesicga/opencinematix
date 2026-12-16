@@ -92,6 +92,8 @@ class DevelopQueue:
     def _signal(self, process, sig):
         try:
             self._kill(process.pid, sig)
+        except ProcessLookupError:
+            pass
         except Exception:
             log.exception("Could not send signal %s to %s", sig, process.pid)
 
