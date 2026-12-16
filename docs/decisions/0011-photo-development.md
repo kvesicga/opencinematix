@@ -119,7 +119,7 @@ can run at every start.
 
 Each worker has the config folder `<root>/w<n>`. At startup, a folder
 without `data.db` is initialised by one darktable-cli run without an input
-file. Then all styles from the styles folder are imported. darktable
+file, with a timeout of 60 s. A timeout is logged and the worker ends. Then all styles from the styles folder are imported. darktable
 removes a stale lock itself.
 
 ### Finding the DNG
@@ -174,13 +174,18 @@ the look chosen at the moment of the shot, or no style for `standard`.
 
 ### Wiring
 
-`post/coordinator.py` listens to the recorder.
+`post/coordinator.py` listens to the recorder. It handles one change at a
+time under its own lock.
 
-- Idle to photo: note the wall-clock start time.
-- Photo to idle: read the look, submit a job unless it is `off` or
-  unknown.
+- Idle to photo: note the wall-clock start time and read the look.
+- Photo to idle: submit a job only if the photo recorded, and only if the
+  look is neither `off` nor unknown.
 - Photo to video, a failed photo stop: no job.
 - Any state to video: `pause()`. Video to idle: `resume()`.
+
+`Recorder.photo_recorded` tells whether the last photo set `is_recording`.
+`take_photo()` resets it. A successful start of the photo sets it. A photo
+that saw no stats or failed to start leaves it false and gives no job.
 
 `main` builds the queue and coordinator only if `config/post.yaml` exists.
 
@@ -201,8 +206,10 @@ A later pass could develop DNGs that have no JPEG.
 Choosing the folder by time assumes the system clock does not jump during
 a photo. If a photo gave no folder, its job can take the folder of the next
 photo within the same second. That DNG is then developed with the look of
-the earlier shot, and the later job finds nothing. A video folder is never
-taken, since the hold time keeps it out of the window.
+the earlier shot, and the later job finds nothing. Only a photo that set
+`is_recording` gives a job, so this needs a folder that cinepi-raw failed to
+create. A video started right after a photo can fall inside the window. Its
+folder is later than the photo's own, so it is only taken in that case.
 
 The JPEG has no film grain or lens correction. The look is a colour and
 tone curve only.
