@@ -6,6 +6,9 @@ import numpy as np
 import pytest
 from PIL import Image, JpegImagePlugin
 
+import cv2
+
+from post import chroma
 from post.chroma import main, reduce_chroma
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -222,3 +225,81 @@ def test_main_missing_input(tmp_path):
     code = main([str(tmp_path / "nope.jpg"), str(out)])
     assert code != 0
     assert not out.exists()
+
+
+def test_opencv_uses_one_thread():
+    assert cv2.getNumThreads() == 1
+
+
+def test_filter_file_writes_jpeg_444_with_exif(source, tmp_path):
+    out = tmp_path / "out.jpg"
+    chroma.filter_file(source, out)
+    with Image.open(out) as img:
+        assert img.format == "JPEG"
+        assert img.size == (128, 96)
+        assert JpegImagePlugin.get_sampling(img) == 0
+        assert img.getexif()[0x010F] == "TestMake"
+
+
+def test_filter_file_matches_reduce_chroma(source, tmp_path):
+    out = tmp_path / "out.jpg"
+    chroma.filter_file(source, out, scale=2, radius=3, eps=10.0, quality=100)
+    with Image.open(source) as img:
+        expected = reduce_chroma(img.convert("RGB"), 2, 3, 10.0)
+    with Image.open(out) as img:
+        diff = np.abs(np.asarray(img.convert("RGB")).astype(int) - np.asarray(expected).astype(int))
+    assert diff.mean() < 3
+
+
+def test_filter_file_quality(source, tmp_path):
+    out = tmp_path / "out.jpg"
+    ref = tmp_path / "ref.jpg"
+    chroma.filter_file(source, out, quality=60)
+    Image.new("RGB", (16, 16)).save(ref, quality=60)
+    with Image.open(out) as a, Image.open(ref) as b:
+        assert a.quantization == b.quantization
+
+
+def test_filter_file_in_place(source):
+    before = source.read_bytes()
+    chroma.filter_file(source, source)
+    assert source.read_bytes() != before
+    with Image.open(source) as img:
+        assert img.size == (128, 96)
+        assert JpegImagePlugin.get_sampling(img) == 0
+        assert img.getexif()[0x010F] == "TestMake"
+
+
+def test_filter_file_missing_input_raises(tmp_path):
+    out = tmp_path / "out.jpg"
+    with pytest.raises(OSError):
+        chroma.filter_file(tmp_path / "nope.jpg", out)
+    assert not out.exists()
+
+
+def test_filter_file_invalid_input_raises_and_keeps_output(tmp_path):
+    bad = tmp_path / "bad.jpg"
+    bad.write_bytes(b"not a jpeg")
+    out = tmp_path / "out.jpg"
+    with pytest.raises(OSError):
+        chroma.filter_file(bad, out)
+    assert not out.exists()
+
+
+def test_main_uses_filter_file(source, tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr("post.chroma.filter_file", lambda *a, **k: calls.append((a, k)))
+    out = tmp_path / "out.jpg"
+    assert main([str(source), str(out), "--scale", "2", "--radius", "3", "--eps", "10", "--quality", "70"]) == 0
+    assert len(calls) == 1
+    args, kwargs = calls[0]
+    flat = list(args) + list(kwargs.values())
+    assert 2 in flat and 3 in flat and 10.0 in flat and 70 in flat
+
+
+def test_main_returns_nonzero_when_filter_file_raises(source, tmp_path, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr("post.chroma.filter_file", boom)
+    assert main([str(source), str(tmp_path / "out.jpg")]) != 0
