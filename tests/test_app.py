@@ -1196,7 +1196,7 @@ def test_main_creates_trigger_with_recorder_and_hold(app_module, hw):
     app_module.main(stopped())
 
     assert hw.trigger.recorder is hw.recorder
-    assert hw.trigger.hold_ms == 500
+    assert hw.trigger.hold_ms == 1500
 
 
 def test_main_hold_ms_from_binding(app_module, hw, tmp_path):
