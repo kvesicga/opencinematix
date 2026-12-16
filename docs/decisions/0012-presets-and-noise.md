@@ -67,15 +67,22 @@ FAST:
   colour conversion, resizing and box filters.
 
 The user chose the guided filter. On a 12 MP JPEG on the Pi the numpy and
-PIL version filters in 3.1 s, the OpenCV version in 1.15 s. Both give the
+PIL version filters in 3.1 s, the OpenCV version in 1.15 to 1.55 s. Both give the
 same image within about 1 level. OpenCV 4.6 cannot write 4:4:4 JPEGs, so
 PIL still encodes. The OpenCV version is used.
 
 Where FAST runs:
 
-- **In a thread of the menu app.** Shares the app's process and priority.
+- **In the develop worker thread of the menu app.** cv2 is imported once.
+  Linux allows a nice level per thread. A running filter cannot be
+  paused, it runs on for at most about 2 s.
 - **As a child process after darktable.** Gets the same nice level and
-  is paused with the queue like darktable.
+  is paused with the queue like darktable. But `import cv2` alone takes
+  2.2 s on the Pi, so one run costs 5.4 s instead of about 2.6 s.
+
+The filter runs in the worker thread. With one OpenCV thread it takes
+1.55 s, with two 1.35 s. One thread keeps all work in the worker thread
+at its nice level.
 
 HIGH for `off`, which has no style:
 
@@ -119,8 +126,9 @@ A missing preset is logged and HIGH falls back to the style without NR.
 
 ### FAST
 
-`post/chroma.py` holds the filter and a command line entry:
-`python3 -m post.chroma <in.jpg> <out.jpg>`.
+`post/chroma.py` holds the filter, a function that filters one JPEG file,
+and a command line entry `python3 -m post.chroma <in.jpg> <out.jpg>` for
+manual use. OpenCV runs with one thread.
 
 1. Read with OpenCV, convert to YCrCb. Shrink to 1/4 by area averaging.
 2. For Cb and Cr, a guided filter with the small Y as guide, box radius
@@ -129,10 +137,11 @@ A missing preset is logged and HIGH falls back to the style without NR.
    chroma to `a * Y + b`. Y is untouched.
 4. Write with PIL at JPEG quality 95, 4:4:4, with the EXIF of the input.
 
-The worker runs it after a successful darktable run on the partial JPEG,
-with the same `nice` and `ionice`, in its own process group, so pause and
-close treat it like darktable. A failure is logged and the JPEG without
-FAST is kept.
+Each develop worker thread sets its own nice level to `nice` at setup.
+After a successful darktable run with noise `fast`, the worker filters the
+partial JPEG in place before it is moved. A failure is logged and the
+JPEG without FAST is kept. Pause and close do not interrupt a running
+filter.
 
 Radius, eps, scale and quality go in `config/post.yaml` under `chroma`.
 
@@ -140,8 +149,8 @@ Radius, eps, scale and quality go in `config/post.yaml` under `chroma`.
 
 `python3-opencv` from apt is a new dependency, about 4.6.0.
 
-FAST adds about 2.5 s per photo (read 0.5 s, filter 1.15 s, write
-0.7 s), HIGH about 12 to 17 s. Both are to
+FAST adds about 2.6 s per photo (read 0.45 s, filter 1.55 s, write
+0.65 s), HIGH about 12 to 17 s. Both are to
 be measured on the hardware. A series of photos at HIGH takes a long
 time to develop. Shots never wait.
 
