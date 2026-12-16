@@ -131,8 +131,12 @@ at which the photo started and ended.
   names are ignored.
 - A candidate lies between one second before the start and one second
   after the end, counted in whole seconds.
-- The earliest unclaimed candidate wins, ordered by time and frame. The
-  finder remembers the folders it has handed out.
+- The earliest unclaimed candidate wins, ordered by time and clip number.
+  The finder remembers the folders it has handed out. The frame number is
+  not used: cinepi-raw rounds it, so a take near the end of a second is
+  named frame 0 of that second (seen on the hardware: `F14_C00005` was
+  followed by `F00_C00006` in the same second). The clip number grows with
+  every take of a cinepi-raw run.
 - The DNG is the first `.dng` file in the folder by name. It is ready once
   its size is above zero and the same in two polls 0.2 s apart.
 - Without a folder or a ready DNG within the timeout, the photo is
