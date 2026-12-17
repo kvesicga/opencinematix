@@ -15,6 +15,8 @@ changes there are discarded. It then applies the patches in
 `0001-preview-visible.patch` adds the Redis key `preview_visible` for the JPEG
 viewer, see [ADR 0013](decisions/0013-jpeg-viewer.md).
 
+`scripts/install.sh` runs this build as its `cinepi` stage.
+
 Stages are idempotent. `FORCE_WIPE=1` discards Meson build dirs, `JOBS=n`
 overrides parallelism.
 

@@ -133,9 +133,9 @@ own README.
 | [`core/hal/`](core/hal/README.md) | capability contracts, drivers, bindings |
 | [`config/`](config/README.md) | controls, parameters, presets, post settings, sensor modes |
 | [`tests/`](tests/README.md) | tests that run without camera hardware |
-| [`scripts/`](scripts/README.md) | build, start and probe scripts |
+| [`scripts/`](scripts/README.md) | install, build, start and probe scripts |
 | [`post/`](post/README.md) | darktable photo development in a background queue |
-| [`services/`](services/README.md) | systemd units (planned) |
+| [`services/`](services/README.md) | systemd units (console unit, autostart planned) |
 | [`hardware/`](hardware/README.md) | PCB and mechanical design files (empty) |
 | [`docs/build-pi4.md`](docs/build-pi4.md) | build log for the Pi 4 |
 | [`docs/decisions/`](docs/decisions/README.md) | architecture decision records |
@@ -155,7 +155,7 @@ button takes photos and videos. The last values and sensor mode are restored
 at start. Photos are developed to JPEG with darktable in a background queue,
 with a preset and a noise filter setting chosen in the menu.
 
-Not started: systemd services, hardware design files and measurements.
+Not started: autostart services, hardware design files and measurements.
 
 ### Known limitations
 
@@ -172,6 +172,28 @@ Kept on purpose, see [ADR 0014](docs/decisions/0014-cleanup-before-hardware.md).
 Everything has to be built from source. The prebuilt SDK images are not
 usable on the Pi 4, since the cinepi-sdk officially supports the Pi 5 only.
 
+## Setup
+
+[`scripts/install.sh`](scripts/README.md) brings a fresh Raspberry Pi OS Lite
+(Bookworm, 64-bit) to a working state. Clone the repository, run the script
+as the normal user (not root, it uses `sudo`), then reboot:
+
+```bash
+git clone https://github.com/kvesicga/opencinematix.git
+cd opencinematix
+scripts/install.sh
+sudo reboot
+```
+
+It installs packages, adds the user to the `gpio`, `i2c` and `video` groups,
+sets the boot options, adds the `/media/RAW` mount, builds cinepi-raw,
+installs the console unit and runs the tests. Every stage can run again.
+`scripts/install.sh list` prints the stages. `scripts/install.sh boot media`
+runs only the named ones. Changed system files get a backup next to them. See
+[ADR 0015](docs/decisions/0015-install-script.md).
+
+Autostart is not set up. Start cinepi-raw and the UI by hand.
+
 ## Running the menu
 
 Start cinepi-raw first (see below), then run:
@@ -186,29 +208,18 @@ the repo root.
 Recordings go to `/media/RAW`. It must be a mounted drive. Otherwise
 cinepi-raw ignores `is_recording` and nothing is written. The UI checks the
 mount and shows `NO MEDIA` on the OLED while it is missing. Record presses
-are dropped then. The setup uses a
-Kingston DataTraveler 3.0 on USB 3, exFAT, label `RAW`, mounted by UUID in
-`/etc/fstab`.
+are dropped then. The stick must be exFAT with the label `RAW`. The install
+script mounts it by label. The setup uses a Kingston DataTraveler 3.0 on
+USB 3.
 
 Record button: short press takes a photo, holding for 1.5 s starts video,
 a press while recording stops it. View button: switches the HDMI display
 between the live view and the JPEG viewer, the encoder moves through the
 photos. Details in [`ui/`](ui/README.md).
 
-Install the console unit once. It keeps console text off the HDMI image, see
-[`services/`](services/README.md):
-
-```bash
-sudo cp services/opencinematix-console.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now opencinematix-console.service
-```
-
-Photo development needs darktable and OpenCV on the Pi:
-
-```bash
-sudo apt install --no-install-recommends darktable python3-opencv
-```
+The install script sets up the console unit, which keeps console text off the
+HDMI image, see [`services/`](services/README.md). It also installs darktable
+and OpenCV for photo development.
 
 Each recorded photo is developed to a JPEG in `/media/RAW/JPEG`. The `PRESET`
 menu entry picks a film style, `OFF` develops without one. The `NOISE FILTER` entry
