@@ -2,7 +2,7 @@
 
 | File | Purpose |
 | ---- | ------- |
-| `install.sh` | brings a fresh Pi OS Lite (Bookworm, 64-bit) to a working state, run as the normal user. Stages in order: `preflight`, `packages`, `groups`, `boot`, `media`, `cinepi`, `console`, `verify`. `install.sh list` prints them, `install.sh <stage>...` runs only those. Env overrides: `BOOT_DIR` (`/boot/firmware`), `FSTAB`, `SYSTEMD_DIR`, `MEDIA_DIR` (`/media/RAW`), `INSTALL_USER`, `BUILD_SCRIPT`. Changed system files are copied to `<file>.bak-<YYYYmmdd-HHMMSS>` first. See ADR 0015 |
+| `install.sh` | brings a fresh Pi OS Lite (Bookworm, 64-bit) to a working state, run as the normal user. Stages in order: `preflight`, `packages`, `groups`, `boot`, `media`, `cinepi`, `console`, `verify`. `install.sh list` prints them, `install.sh <stage>...` runs only those. Env overrides: `BOOT_DIR` (`/boot/firmware`), `FSTAB`, `SYSTEMD_DIR`, `MEDIA_DIR` (`/media/RAW`), `UDEV_DIR` (`/etc/udev/rules.d`), `INSTALL_USER`, `BUILD_SCRIPT`. Changed system files are copied to `<file>.bak-<YYYYmmdd-HHMMSS>` first. See ADR 0015 |
 | `system_config.py` | edits system files for `install.sh`. Commands `config-txt <path>`, `cmdline <path>` and `fstab <path> --user <name>`. Writes only on change and backs up first. In `config.txt` it owns the block between `# BEGIN opencinematix` and `# END opencinematix` and removes its managed lines elsewhere. The same applies to the managed parameters in `cmdline.txt` and the `/media/RAW` line in fstab |
 | `build-cinepi-base.sh` | builds cinepi-raw and its dependencies, see [`docs/build-pi4.md`](../docs/build-pi4.md) |
 | `versions.env` | pinned repositories and revisions for the build |

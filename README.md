@@ -186,7 +186,7 @@ sudo reboot
 ```
 
 It installs packages, adds the user to the `gpio`, `i2c` and `video` groups,
-sets the boot options, adds the `/media/RAW` mount, builds cinepi-raw,
+sets the boot options, adds the `/media/RAW` mount with hotswap, builds cinepi-raw,
 installs the console unit and runs the tests. Every stage can run again.
 `scripts/install.sh list` prints the stages. `scripts/install.sh boot media`
 runs only the named ones. Changed system files get a backup next to them. See

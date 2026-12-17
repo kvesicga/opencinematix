@@ -8,6 +8,7 @@ session. These units make that happen and restart a component if it dies.
 | Unit | Purpose |
 | ---- | ------- |
 | `opencinematix-console.service` | root oneshot. Runs `scripts/console-mode.py graphics` at boot after `getty@tty1` and `text` on stop, so tty1 draws no text on HDMI. See [ADR 0013](../docs/decisions/0013-jpeg-viewer.md) |
+| `99-opencinematix-media.rules` | udev rule, not a unit. Starts `media-RAW.mount` when a stick labelled `RAW` is plugged in, so it can be swapped while the camera runs. Installed by `scripts/install.sh media`. See [ADR 0015](../docs/decisions/0015-install-script.md) |
 
 `scripts/install.sh console` installs and enables it, with the real repo path
 written into the copy. Manual alternative:
