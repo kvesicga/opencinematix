@@ -37,6 +37,10 @@ processes, clocks and recorders. They need no darktable and no Redis.
 
 `test_console_mode.py` covers `scripts/console-mode.py` without root.
 
+`test_install.py` runs `scripts/install.sh` with stub commands and temporary
+directories set through its env overrides. `test_system_config.py` covers
+`scripts/system_config.py` on temporary files. Neither touches the system.
+
 `test_viewer.py` and `test_framebuffer.py` cover the viewer and the
 framebuffer driver with fake surfaces and temporary files.
 `test_app.py` also covers the viewer wiring and `test_record_trigger.py` the

@@ -23,6 +23,7 @@ rather than an edit.
 | [0012](0012-presets-and-noise.md) | Presets instead of looks, and chroma noise reduction |
 | [0013](0013-jpeg-viewer.md) | JPEG viewer on the HDMI display |
 | [0014](0014-cleanup-before-hardware.md) | Cleanup before the hardware phase |
+| [0015](0015-install-script.md) | Reproducible install script |
 
 Open decisions carried over from the project plan:
 
