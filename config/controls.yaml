@@ -17,7 +17,7 @@ devices:
     config: {pin: 6, debounce_ms: 50}
   - id: hdmi
     driver: framebuffer
-    config: {device: /dev/fb0}
+    config: {device: /dev/fb0, console: /dev/tty1}
   - id: oled
     driver: oled_display
     config: {port: 1, address: 0x3c, rotate: 1}

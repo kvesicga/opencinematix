@@ -3,12 +3,13 @@ import logging
 import threading
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 logger = logging.getLogger(__name__)
 
 CLOSE_TIMEOUT = 2
 NO_PHOTOS_TEXT = "NO PHOTOS"
+NO_PHOTOS_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 
 class PhotoLibrary:
@@ -28,13 +29,27 @@ def load_image(path, size):
         return image.convert("RGB")
 
 
+def no_photos_font(draw, size):
+    font_size = max(8, size[1] // 10)
+    while True:
+        try:
+            font = ImageFont.truetype(NO_PHOTOS_FONT, font_size)
+        except OSError:
+            return ImageFont.load_default()
+        left, _, right, _ = draw.textbbox((0, 0), NO_PHOTOS_TEXT, font = font)
+        if right - left <= size[0] * 0.9 or font_size <= 6:
+            return font
+        font_size -= 1
+
+
 def no_photos_image(size):
     image = Image.new("RGB", size, (0, 0, 0))
     draw = ImageDraw.Draw(image)
-    left, top, right, bottom = draw.textbbox((0, 0), NO_PHOTOS_TEXT)
+    font = no_photos_font(draw, size)
+    left, top, right, bottom = draw.textbbox((0, 0), NO_PHOTOS_TEXT, font = font)
     x = (size[0] - (right - left)) // 2 - left
     y = (size[1] - (bottom - top)) // 2 - top
-    draw.text((x, y), NO_PHOTOS_TEXT, fill = (255, 255, 255))
+    draw.text((x, y), NO_PHOTOS_TEXT, fill = (255, 255, 255), font = font)
     return image
 
 

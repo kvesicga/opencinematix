@@ -1,3 +1,5 @@
+import fcntl
+import logging
 import os
 
 import numpy as np
@@ -5,16 +7,37 @@ from PIL import Image
 
 from core.hal.capabilities import ImageSurface
 
+logger = logging.getLogger(__name__)
+
+KDSETMODE = 0x4B3A
+KD_TEXT = 0
+KD_GRAPHICS = 1
+
 
 class Framebuffer(ImageSurface):
-    def __init__(self, device = "/dev/fb0", sysfs = "/sys/class/graphics/fb0"):
+    def __init__(self, device = "/dev/fb0", sysfs = "/sys/class/graphics/fb0", console = None):
         self._device = device
+        self._console_fd = None
         width, height = self._read(sysfs, "virtual_size").split(",")
         self._size = (int(width), int(height))
         self._bpp = int(self._read(sysfs, "bits_per_pixel"))
         if self._bpp not in (16, 32):
             raise ValueError(f"unsupported bits per pixel: {self._bpp}")
         self._stride = int(self._read(sysfs, "stride"))
+        if console is not None:
+            self._enter_graphics(console)
+
+    def _enter_graphics(self, console):
+        fd = None
+        try:
+            fd = os.open(console, os.O_WRONLY | os.O_NOCTTY)
+            fcntl.ioctl(fd, KDSETMODE, KD_GRAPHICS)
+        except OSError as error:
+            logger.warning("console %s not switched to graphics mode: %s", console, error)
+            if fd is not None:
+                os.close(fd)
+            return
+        self._console_fd = fd
 
     @staticmethod
     def _read(sysfs, name):
@@ -57,7 +80,17 @@ class Framebuffer(ImageSurface):
         self._write(bytes(self._stride * self._size[1]))
 
     def close(self):
-        pass
+        fd, self._console_fd = self._console_fd, None
+        if fd is None:
+            return
+        try:
+            fcntl.ioctl(fd, KDSETMODE, KD_TEXT)
+        except OSError as error:
+            logger.warning("console not restored to text mode: %s", error)
+        try:
+            os.close(fd)
+        except OSError as error:
+            logger.warning("closing console failed: %s", error)
 
     def _write(self, data):
         with open(self._device, "r+b") as handle:
