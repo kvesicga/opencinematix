@@ -39,6 +39,9 @@ class CameraState:
         key = self.registry.redis_key(parameter)
         self.client.set(key, value)
 
+    def show_preview(self, visible):
+        self.client.set("preview_visible", 1 if visible else 0)
+
     def _set_white_balance(self, value):
         if value == "auto":
             self.client.set("awb", 1)

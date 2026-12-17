@@ -40,7 +40,7 @@ def no_photos_image(size):
 
 class Viewer:
     def __init__(self, library, surface, preview, load = None):
-        self.library = library
+        self.library = PhotoLibrary(library) if isinstance(library, (str, Path)) else library
         self.surface = surface
         self._preview = preview
         self._load = load or load_image

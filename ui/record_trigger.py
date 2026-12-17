@@ -20,6 +20,11 @@ class RecordTrigger:
         self._timer = None
         self._pending = False
 
+    @property
+    def held(self):
+        with self._lock:
+            return self._pressed
+
     def on_state(self, pressed):
         action = None
         with self._lock:
@@ -57,6 +62,7 @@ class RecordTrigger:
     def close(self):
         with self._lock:
             self._closed = True
+            self._pressed = False
             self._pending = False
             if self._timer is not None:
                 self._timer.cancel()
