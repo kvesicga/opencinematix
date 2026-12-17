@@ -117,7 +117,7 @@ def test_real_controls_file_loads(app_module):
         },
         "hdmi": {
             "driver": "framebuffer",
-            "config": {"device": "/dev/fb0"},
+            "config": {"device": "/dev/fb0", "console": "/dev/tty1"},
         },
     }
     assert controls.bindings == {
