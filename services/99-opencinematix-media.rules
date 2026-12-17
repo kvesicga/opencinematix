@@ -1,0 +1,2 @@
+# Mounts the media stick when it is plugged in. See docs/decisions/0015-install-script.md.
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="RAW", ENV{SYSTEMD_WANTS}+="media-RAW.mount"

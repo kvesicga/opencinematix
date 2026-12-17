@@ -17,12 +17,14 @@ BOOT_DIR="${BOOT_DIR:-/boot/firmware}"
 FSTAB="${FSTAB:-/etc/fstab}"
 SYSTEMD_DIR="${SYSTEMD_DIR:-/etc/systemd/system}"
 MEDIA_DIR="${MEDIA_DIR:-/media/RAW}"
+UDEV_DIR="${UDEV_DIR:-/etc/udev/rules.d}"
 INSTALL_USER="${INSTALL_USER:-${USER:-$(id -un)}}"
 OS_RELEASE="${OS_RELEASE:-/etc/os-release}"
 BUILD_SCRIPT="${BUILD_SCRIPT:-$SCRIPT_DIR/build-cinepi-base.sh}"
 PYTEST_CMD="${PYTEST_CMD:-}"
 
 CONSOLE_UNIT="opencinematix-console.service"
+MEDIA_RULE="99-opencinematix-media.rules"
 SYSTEM_CONFIG="$SCRIPT_DIR/system_config.py"
 
 log()  { printf '\n\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -66,6 +68,8 @@ stage_media() {
     log "Media mount $MEDIA_DIR"
     sudo mkdir -p "$MEDIA_DIR"
     sudo python3 "$SYSTEM_CONFIG" fstab "$FSTAB" --user "$INSTALL_USER"
+    sudo install -m 0644 "$REPO_ROOT/services/$MEDIA_RULE" "$UDEV_DIR/$MEDIA_RULE"
+    sudo udevadm control --reload
 }
 
 stage_cinepi() {
