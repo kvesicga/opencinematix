@@ -1,8 +1,9 @@
 # Parameters exposed by the OLED menu.
 #
 # key      Redis key cinepi-raw reads
-# type     int, float, enum, bool, mode, white_balance or look
-#          (white_balance: auto or Kelvin, look: id from looks.yaml)
+# type     int, float, enum, bool, mode, white_balance, preset or choice
+#          (white_balance: auto or Kelvin, preset: id from presets.yaml,
+#          choice: string values)
 # values   fixed steps, encoder jumps between them
 # range    continuous [min, max], encoder walks it
 # live     may change while recording
@@ -50,12 +51,20 @@ parameters:
     live: true
     label: WB
 
-  look:
-    key: look
-    type: look
-    default: standard
+  preset:
+    key: preset
+    type: preset
+    default: "off"
     live: true
-    label: LOOK
+    label: PRESET
+
+  noise_filter:
+    key: noise_filter
+    type: choice
+    values: ["off", "on"]
+    default: "off"
+    live: true
+    label: NOISE FILTER
 
   sensor_mode:
     key: mode

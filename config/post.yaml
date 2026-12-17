@@ -10,3 +10,6 @@ configdir: ~/.cache/opencinematix/darktable
 workflow: display-referred
 styles: post/styles
 dng_timeout_s: 30
+
+# Chroma noise reduction for noise_filter: on. See docs/decisions/0012.
+chroma: {scale: 4, radius: 2, eps: 50, quality: 95}

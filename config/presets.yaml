@@ -1,14 +1,14 @@
-# Looks for photo development, in menu order.
+# Presets for photo development, in menu order.
 #
-# id     value stored in Redis under the key of the look parameter
+# id     value stored in Redis under the key of the preset parameter
 # label  menu text, at most 15 characters
 # style  darktable style name, from post/styles. No style means no film look.
 #
-# off develops nothing. Video is never developed.
+# off develops without a style. Every recorded photo gives a JPEG.
+# Video is never developed.
 
-looks:
+presets:
   - {id: "off", label: "OFF"}
-  - {id: standard, label: STANDARD}
   - {id: vista_100, label: "VISTA 100", style: "t3mujinpack - Color Negative|Agfa Vista 100"}
   - {id: vista_200, label: "VISTA 200", style: "t3mujinpack - Color Negative|Agfa Vista 200"}
   - {id: vista_400, label: "VISTA 400", style: "t3mujinpack - Color Negative|Agfa Vista 400"}

@@ -29,6 +29,31 @@ def read_style(path):
     return Style(info.findtext("name"), info.findtext("description", ""), items)
 
 
+ITEM_COLUMNS = (
+    "num", "module", "operation", "op_params", "enabled",
+    "blendop_params", "blendop_version", "multi_priority", "multi_name",
+)
+
+
+def replace_style(con, name, description, items):
+    con.execute(
+        "DELETE FROM style_items WHERE styleid IN (SELECT id FROM styles WHERE name = ?)",
+        (name,),
+    )
+    con.execute("DELETE FROM styles WHERE name = ?", (name,))
+    cursor = con.execute(
+        "INSERT INTO styles (name, description, iop_list) VALUES (?, ?, NULL)",
+        (name, description),
+    )
+    for item in items:
+        con.execute(
+            "INSERT INTO style_items (styleid, num, module, operation, op_params, "
+            "enabled, blendop_params, blendop_version, multi_priority, multi_name) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (cursor.lastrowid, *(item[column] for column in ITEM_COLUMNS)),
+        )
+
+
 def import_styles(db_path, paths):
     names = []
     con = sqlite3.connect(db_path)
@@ -36,33 +61,7 @@ def import_styles(db_path, paths):
         with con:
             for path in paths:
                 style = read_style(path)
-                con.execute(
-                    "DELETE FROM style_items WHERE styleid IN (SELECT id FROM styles WHERE name = ?)",
-                    (style.name,),
-                )
-                con.execute("DELETE FROM styles WHERE name = ?", (style.name,))
-                cursor = con.execute(
-                    "INSERT INTO styles (name, description, iop_list) VALUES (?, ?, NULL)",
-                    (style.name, style.description),
-                )
-                for item in style.items:
-                    con.execute(
-                        "INSERT INTO style_items (styleid, num, module, operation, op_params, "
-                        "enabled, blendop_params, blendop_version, multi_priority, multi_name) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (
-                            cursor.lastrowid,
-                            item["num"],
-                            item["module"],
-                            item["operation"],
-                            item["op_params"],
-                            item["enabled"],
-                            item["blendop_params"],
-                            item["blendop_version"],
-                            item["multi_priority"],
-                            item["multi_name"],
-                        ),
-                    )
+                replace_style(con, style.name, style.description, style.items)
                 names.append(style.name)
     finally:
         con.close()

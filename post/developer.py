@@ -2,18 +2,31 @@ import logging
 import os
 import shutil
 import subprocess
+import threading
 
 from post import styles as styles_module
 
 logger = logging.getLogger(__name__)
 
 
+def default_set_nice(level):
+    os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), level)
+
+
+def default_filter_file(*args):
+    from post import chroma
+    return chroma.filter_file(*args)
+
+
 class Developer:
-    def __init__(self, settings, popen = subprocess.Popen, run = subprocess.run, import_styles = styles_module.import_styles):
+    def __init__(self, settings, popen = subprocess.Popen, run = subprocess.run, import_styles = styles_module.import_styles,
+                 filter_file = None, set_nice = default_set_nice):
         self.settings = settings
         self.popen = popen
         self.run = run
         self.import_styles = import_styles
+        self.filter_file = filter_file or default_filter_file
+        self.set_nice = set_nice
 
     @property
     def output_dir(self):
@@ -33,13 +46,17 @@ class Developer:
     def command(self, dng, partial, style, configdir):
         s = self.settings
         return (
-            ["nice", "-n", str(s.nice), "ionice", "-c", "3", s.darktable, str(dng), str(partial)]
+            ["ionice", "-c", "3", s.darktable, str(dng), str(partial)]
             + (["--style", style] if style else [])
             + ["--core", "--configdir", str(configdir), "--library", ":memory:",
                "--conf", f"plugins/darkroom/workflow={s.workflow}"]
         )
 
     def setup(self, worker):
+        try:
+            self.set_nice(self.settings.nice)
+        except OSError as error:
+            logger.warning("could not set nice level: %s", error)
         configdir = self.settings.configdir / f"w{worker}"
         configdir.mkdir(parents = True, exist_ok = True)
         if not (configdir / "data.db").exists():
@@ -57,7 +74,7 @@ class Developer:
         self.import_styles(configdir / "data.db", sorted(self.settings.styles.rglob("*.dtstyle")))
         return configdir
 
-    def develop(self, dng, style, configdir, on_start = None):
+    def develop(self, dng, style, noise_filter, configdir, on_start = None):
         final = self.output_path(dng)
         partial = self.partial_dir / final.name
         self.partial_dir.mkdir(parents = True, exist_ok = True)
@@ -76,6 +93,12 @@ class Developer:
             on_start(process)
         returncode = process.wait()
         if returncode == 0 and partial.exists():
+            if noise_filter:
+                c = self.settings.chroma
+                try:
+                    self.filter_file(partial, partial, c.scale, c.radius, c.eps, c.quality)
+                except Exception as error:
+                    logger.warning("chroma filter failed for %s: %s", dng, error)
             os.replace(partial, final)
             return final
         logger.warning("development of %s failed (code %s)", dng, returncode)

@@ -1,6 +1,7 @@
 # 0011: Develop photos to JPEG with darktable in a background queue
 
 Status: accepted, 2026-12-16
+Partly superseded by [0012](0012-presets-and-noise.md): presets, off, standard.
 
 ## Context
 

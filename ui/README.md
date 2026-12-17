@@ -3,7 +3,7 @@
 User interface.
 
 First target is the OLED menu on the 1.3" I2C display with the EC11 rotary
-encoder: ISO, shutter angle, FPS, white balance, look and sensor mode.
+encoder: ISO, shutter angle, FPS, white balance, preset, noise filter and sensor mode.
 
 | File | Content |
 | ---- | ------- |
@@ -68,9 +68,14 @@ waiting or being developed. Video and photo take precedence over `DEV`. The
 status row and the menu selection are both inverted. The row is redrawn every
 250 ms, and at once when `n` changes.
 
-## Look
+## Preset and noise filter
 
-The `LOOK` entry lists the labels from `config/looks.yaml`, `OFF` and
-`STANDARD` first. The encoder walks them like an enum. The id of the look is
-stored in Redis under `look`. The menu app takes the development queue from
+The `PRESET` entry lists the labels from `config/presets.yaml`, `OFF` first.
+The encoder walks them like an enum. The id of the preset is stored in Redis
+under `preset`. `OFF` develops without a film style.
+
+The `NOISE FILTER` entry has the values `OFF` and `ON`, stored in Redis
+under `noise_filter`. See [`post/`](../post/README.md) for what it does.
+
+The menu app takes the development queue from
 `main`, see [`post/`](../post/README.md).

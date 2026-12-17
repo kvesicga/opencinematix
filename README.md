@@ -12,7 +12,7 @@ other sensors and additional hardware.
 
 OpenCinematix uses cinepi-raw as the backend for RAW recording and talks to
 it exclusively over Redis. Everything above that layer is written from
-scratch: menu navigation, control logic, looks and post-processing.
+scratch: menu navigation, control logic, presets and post-processing.
 
 This is explicitly **not** a fork of the
 [cinepi-sdk](https://github.com/cinepi/cinepi-sdk) and **not** a copy of
@@ -130,7 +130,7 @@ own README.
 | [`control/`](control/README.md) | Redis client, camera state, recorder, restorer |
 | [`core/`](core/README.md) | parameter model |
 | [`core/hal/`](core/hal/README.md) | capability contracts, drivers, bindings |
-| [`config/`](config/README.md) | controls, parameters, looks, post settings, sensor modes |
+| [`config/`](config/README.md) | controls, parameters, presets, post settings, sensor modes |
 | [`tests/`](tests/README.md) | tests that run without camera hardware |
 | [`scripts/`](scripts/README.md) | build, start and probe scripts |
 | [`post/`](post/README.md) | darktable photo development in a background queue |
@@ -149,7 +149,7 @@ Working: the build of cinepi-raw for Pi 4 and IMX477, the Redis client and
 camera state, and the OLED menu with encoder and menu button. The record
 button takes photos and videos. The last values and sensor mode are restored
 at start. Photos are developed to JPEG with darktable in a background queue,
-with a film look chosen in the menu.
+with a preset and a noise filter setting chosen in the menu.
 
 Not started: systemd services, hardware design files and measurements.
 
@@ -172,14 +172,15 @@ Kingston DataTraveler 3.0 on USB 3, exFAT, label `RAW`, mounted by UUID in
 Record button: short press takes a photo, holding for 1.5 s starts video,
 a press while recording stops it. Details in [`ui/`](ui/README.md).
 
-Photo development needs darktable on the Pi:
+Photo development needs darktable and OpenCV on the Pi:
 
 ```bash
-sudo apt install --no-install-recommends darktable
+sudo apt install --no-install-recommends darktable python3-opencv
 ```
 
-With the `look` menu entry on anything but `OFF`, each photo is developed to
-a JPEG in `/media/RAW/JPEG`. See [`post/`](post/README.md). Without
+Each recorded photo is developed to a JPEG in `/media/RAW/JPEG`. The `PRESET`
+menu entry picks a film style, `OFF` develops without one. The `NOISE FILTER` entry
+reduces chroma noise (`OFF`, `ON`). See [`post/`](post/README.md). Without
 `config/post.yaml` nothing is developed.
 
 When the first frame stats arrive, the menu sends its last values to the

@@ -15,7 +15,7 @@ def registry():
 
 
 def test_loads_all_parameters(registry):
-    assert len(registry.parameters) == 7
+    assert len(registry.parameters) == 8
 
 
 def test_loads_sensor_modes(registry):
@@ -155,7 +155,7 @@ def test_ct_curve_temperatures_strictly_increase(registry):
     assert all(a < b for a, b in zip(temperatures, temperatures[1:]))
 
 
-LOOKS_CONFIG = "config/looks.yaml"
+PRESETS_CONFIG = "config/presets.yaml"
 STYLES = "post/styles/t3mujinpack"
 
 SENSOR = {
@@ -166,181 +166,243 @@ SENSOR = {
 }
 
 
-def write_config(folder, parameters, looks = None):
+def write_config(folder, parameters, presets = None):
     (folder / "sensors").mkdir()
     (folder / "sensors" / "test.yaml").write_text(yaml.safe_dump(SENSOR))
     path = folder / "parameters.yaml"
     path.write_text(yaml.safe_dump({"sensor": "test", "parameters": parameters}, sort_keys = False))
-    if looks is not None:
-        (folder / "looks.yaml").write_text(looks)
+    if presets is not None:
+        (folder / "presets.yaml").write_text(presets)
     return path
 
 
-LOOK_PARAMETER = {"key": "look", "type": "look", "default": "standard", "live": True, "label": "LOOK"}
+PRESET_PARAMETER = {"key": "preset", "type": "preset", "default": "off", "live": True, "label": "PRESET"}
 ISO_PARAMETER = {"key": "iso", "type": "int", "values": [100, 200], "label": "ISO"}
 
-TMP_LOOKS = """
-looks:
+TMP_PRESETS = """
+presets:
   - {id: "off", label: "OFF"}
-  - {id: standard, label: STANDARD}
   - {id: zed, label: "ZED", style: "pack|Zed"}
   - {id: alpha, label: "ALPHA", style: "pack|Alpha"}
 """
 
 
 @pytest.fixture
-def tmp_look_registry(tmp_path):
-    path = write_config(tmp_path, {"iso": ISO_PARAMETER, "look": LOOK_PARAMETER}, TMP_LOOKS)
+def tmp_preset_registry(tmp_path):
+    path = write_config(tmp_path, {"iso": ISO_PARAMETER, "preset": PRESET_PARAMETER}, TMP_PRESETS)
     return ParameterRegistry(path)
 
 
-def test_look_parameter_definition(registry):
-    definition = registry.parameters["look"]
+def test_preset_parameter_definition(registry):
+    definition = registry.parameters["preset"]
 
-    assert definition["key"] == "look"
-    assert definition["type"] == "look"
-    assert definition["default"] == "standard"
+    assert definition["key"] == "preset"
+    assert definition["type"] == "preset"
+    assert definition["default"] == "off"
     assert definition["live"] is True
-    assert definition["label"] == "LOOK"
+    assert definition["label"] == "PRESET"
     assert definition.get("menu", True)
 
 
-def test_look_sits_between_white_balance_and_sensor_mode(registry):
+def test_preset_sits_after_white_balance(registry):
     names = list(registry.parameters)
 
-    assert names.index("look") == names.index("white_balance") + 1
-    assert names.index("sensor_mode") == names.index("look") + 1
+    assert names.index("preset") == names.index("white_balance") + 1
+    assert names.index("sensor_mode") == names.index("noise_filter") + 1
 
 
-def test_look_resolves_redis_key_and_back(registry):
-    assert registry.redis_key("look") == "look"
-    assert registry.parameter_name("look") == "look"
+def test_preset_resolves_redis_key_and_back(registry):
+    assert registry.redis_key("preset") == "preset"
+    assert registry.parameter_name("preset") == "preset"
 
 
-def test_look_does_not_need_confirm(registry):
-    assert registry.needs_confirm("look") is False
+def test_preset_does_not_need_confirm(registry):
+    assert registry.needs_confirm("preset") is False
 
 
-def test_real_registry_loads_looks(registry):
-    assert len(registry.looks) == 55
-    assert list(registry.looks)[:2] == ["off", "standard"]
+def test_real_registry_loads_presets(registry):
+    assert len(registry.presets) == 54
+    assert list(registry.presets)[0] == "off"
+    assert list(registry.presets)[1] == "vista_100"
+    assert "standard" not in registry.presets
 
 
-def test_looks_off_id_is_string(registry):
-    assert "off" in registry.looks
-    assert False not in registry.looks
+def test_presets_off_id_is_string(registry):
+    assert "off" in registry.presets
+    assert False not in registry.presets
 
 
-def test_looks_entries_have_label_and_style(registry):
-    assert registry.looks["off"] == {"label": "OFF", "style": None}
-    assert registry.looks["standard"] == {"label": "STANDARD", "style": None}
-    assert registry.looks["vista_100"]["label"] == "VISTA 100"
-    assert registry.looks["vista_100"]["style"] == "t3mujinpack - Color Negative|Agfa Vista 100"
+def test_presets_entries_have_label_and_style(registry):
+    assert registry.presets["off"] == {"label": "OFF", "style": None}
+    assert registry.presets["vista_100"]["label"] == "VISTA 100"
+    assert registry.presets["vista_100"]["style"] == "t3mujinpack - Color Negative|Agfa Vista 100"
 
 
-def test_looks_keep_file_order(registry):
-    with open(LOOKS_CONFIG) as f:
-        ids = [entry["id"] for entry in yaml.safe_load(f)["looks"]]
+def test_presets_keep_file_order(registry):
+    with open(PRESETS_CONFIG) as f:
+        ids = [entry["id"] for entry in yaml.safe_load(f)["presets"]]
 
-    assert list(registry.looks) == ids
-
-
-def test_look_accepts_known_ids(registry):
-    assert registry.is_valid("look", "off")
-    assert registry.is_valid("look", "standard")
-    assert registry.is_valid("look", "vista_100")
+    assert list(registry.presets) == ids
 
 
-@pytest.mark.parametrize("value", ["", "OFF", "STANDARD", "unknown", None, False, True, 0, 1, 2.0, ["off"]])
-def test_look_rejects_other_values(registry, value):
-    assert not registry.is_valid("look", value)
+def test_preset_accepts_known_ids(registry):
+    assert registry.is_valid("preset", "off")
+    assert registry.is_valid("preset", "vista_100")
 
 
-def test_look_converts_text_unchanged(registry):
-    assert registry.convert("look", "vista_100") == "vista_100"
-    assert registry.convert("look", "off") == "off"
+@pytest.mark.parametrize("value", ["", "OFF", "standard", "STANDARD", "unknown", None, False, True, 0, 1, 2.0, ["off"]])
+def test_preset_rejects_other_values(registry, value):
+    assert not registry.is_valid("preset", value)
 
 
-def test_look_convert_returns_str(registry):
-    assert type(registry.convert("look", "standard")) is str
+def test_preset_converts_text_unchanged(registry):
+    assert registry.convert("preset", "vista_100") == "vista_100"
+    assert registry.convert("preset", "off") == "off"
 
 
-def test_tmp_registry_loads_looks_next_to_parameters(tmp_look_registry):
-    assert list(tmp_look_registry.looks) == ["off", "standard", "zed", "alpha"]
-    assert tmp_look_registry.looks["zed"] == {"label": "ZED", "style": "pack|Zed"}
-    assert tmp_look_registry.looks["off"] == {"label": "OFF", "style": None}
+def test_preset_convert_returns_str(registry):
+    assert type(registry.convert("preset", "vista_100")) is str
 
 
-def test_tmp_registry_validates_against_its_own_looks(tmp_look_registry):
-    assert tmp_look_registry.is_valid("look", "zed")
-    assert not tmp_look_registry.is_valid("look", "vista_100")
+def test_tmp_registry_loads_presets_next_to_parameters(tmp_preset_registry):
+    assert list(tmp_preset_registry.presets) == ["off", "zed", "alpha"]
+    assert tmp_preset_registry.presets["zed"] == {"label": "ZED", "style": "pack|Zed"}
+    assert tmp_preset_registry.presets["off"] == {"label": "OFF", "style": None}
 
 
-def test_registry_without_look_parameter_has_no_looks(tmp_path):
+def test_tmp_registry_validates_against_its_own_presets(tmp_preset_registry):
+    assert tmp_preset_registry.is_valid("preset", "zed")
+    assert not tmp_preset_registry.is_valid("preset", "vista_100")
+
+
+def test_registry_without_preset_parameter_has_no_presets(tmp_path):
     path = write_config(tmp_path, {"iso": ISO_PARAMETER})
 
-    assert ParameterRegistry(path).looks == {}
+    assert ParameterRegistry(path).presets == {}
 
 
-def test_registry_without_look_parameter_ignores_looks_file(tmp_path):
-    path = write_config(tmp_path, {"iso": ISO_PARAMETER}, TMP_LOOKS)
+def test_registry_without_preset_parameter_ignores_presets_file(tmp_path):
+    path = write_config(tmp_path, {"iso": ISO_PARAMETER}, TMP_PRESETS)
 
-    assert ParameterRegistry(path).looks == {}
+    assert ParameterRegistry(path).presets == {}
 
 
-def test_registry_without_look_parameter_ignores_broken_looks_file(tmp_path):
-    path = write_config(tmp_path, {"iso": ISO_PARAMETER}, "looks: [: broken")
+def test_registry_without_preset_parameter_ignores_broken_presets_file(tmp_path):
+    path = write_config(tmp_path, {"iso": ISO_PARAMETER}, "presets: [: broken")
 
-    assert ParameterRegistry(path).looks == {}
+    assert ParameterRegistry(path).presets == {}
 
 
 @pytest.fixture
-def real_looks():
-    with open(LOOKS_CONFIG) as f:
-        return yaml.safe_load(f)["looks"]
+def real_presets():
+    with open(PRESETS_CONFIG) as f:
+        return yaml.safe_load(f)["presets"]
 
 
-def test_looks_file_has_55_entries(real_looks):
-    assert len(real_looks) == 55
+def test_presets_file_has_54_entries(real_presets):
+    assert len(real_presets) == 54
 
 
-def test_look_ids_are_unique_strings(real_looks):
-    ids = [entry["id"] for entry in real_looks]
+def test_preset_ids_are_unique_strings(real_presets):
+    ids = [entry["id"] for entry in real_presets]
 
     assert all(isinstance(i, str) for i in ids)
     assert len(set(ids)) == len(ids)
 
 
-def test_look_labels_are_unique(real_looks):
-    labels = [entry["label"] for entry in real_looks]
+def test_preset_labels_are_unique(real_presets):
+    labels = [entry["label"] for entry in real_presets]
 
     assert len(set(labels)) == len(labels)
 
 
-def test_look_labels_fit_the_display(real_looks):
-    assert all(len(entry["label"]) <= 15 for entry in real_looks)
+def test_preset_labels_fit_the_display(real_presets):
+    assert all(len(entry["label"]) <= 15 for entry in real_presets)
 
 
-def test_off_and_standard_have_no_style(real_looks):
-    assert [e["id"] for e in real_looks[:2]] == ["off", "standard"]
-    assert all(not e.get("style") for e in real_looks[:2])
+def test_off_is_first_and_has_no_style(real_presets):
+    assert real_presets[0]["id"] == "off"
+    assert not real_presets[0].get("style")
 
 
-def test_film_looks_have_a_style(real_looks):
-    assert all(e.get("style") for e in real_looks[2:])
+def test_second_entry_is_a_film_style(real_presets):
+    assert real_presets[1]["id"] != "off"
+    assert real_presets[1].get("style")
 
 
-def test_film_look_styles_are_unique(real_looks):
-    styles = [e["style"] for e in real_looks[2:]]
+def test_standard_is_not_a_preset(real_presets):
+    assert "standard" not in [e["id"] for e in real_presets]
+
+
+def test_film_presets_have_a_style(real_presets):
+    assert all(e.get("style") for e in real_presets[1:])
+
+
+def test_film_preset_styles_are_unique(real_presets):
+    styles = [e["style"] for e in real_presets[1:]]
 
     assert len(set(styles)) == len(styles)
 
 
-def test_every_look_style_exists_in_style_pack(real_looks):
+def test_every_preset_style_exists_in_style_pack(real_presets):
     names = set()
     for path in Path(STYLES).glob("*.dtstyle"):
         names.add(ET.parse(path).getroot().find("info/name").text)
 
-    missing = [e["style"] for e in real_looks[2:] if e["style"] not in names]
+    missing = [e["style"] for e in real_presets[1:] if e["style"] not in names]
 
     assert missing == []
+
+
+def test_noise_filter_parameter_definition(registry):
+    definition = registry.parameters["noise_filter"]
+
+    assert definition["key"] == "noise_filter"
+    assert definition["type"] == "choice"
+    assert definition["values"] == ["off", "on"]
+    assert definition["default"] == "off"
+    assert definition["live"] is True
+    assert definition["label"] == "NOISE FILTER"
+    assert definition.get("menu", True)
+
+
+def test_noise_filter_sits_right_after_preset(registry):
+    names = list(registry.parameters)
+
+    assert names.index("noise_filter") == names.index("preset") + 1
+
+
+def test_noise_filter_resolves_redis_key_and_back(registry):
+    assert registry.redis_key("noise_filter") == "noise_filter"
+    assert registry.parameter_name("noise_filter") == "noise_filter"
+
+
+def test_noise_filter_does_not_need_confirm(registry):
+    assert registry.needs_confirm("noise_filter") is False
+
+
+@pytest.mark.parametrize("value", ["off", "on"])
+def test_noise_filter_accepts_its_values(registry, value):
+    assert registry.is_valid("noise_filter", value)
+
+
+@pytest.mark.parametrize("value", ["OFF", "ON", "medium", "", None, 1, 0, False, True, ["off"]])
+def test_noise_filter_rejects_other_values(registry, value):
+    assert not registry.is_valid("noise_filter", value)
+
+
+@pytest.mark.parametrize("value", ["off", "on"])
+def test_noise_filter_converts_text_unchanged(registry, value):
+    assert registry.convert("noise_filter", value) == value
+    assert type(registry.convert("noise_filter", value)) is str
+
+
+def test_choice_type_uses_its_own_values(tmp_path):
+    tone = {"key": "tone", "type": "choice", "values": ["soft", "hard"], "default": "soft", "label": "TONE"}
+    path = write_config(tmp_path, {"iso": ISO_PARAMETER, "tone": tone})
+    custom = ParameterRegistry(path)
+
+    assert custom.is_valid("tone", "hard")
+    assert not custom.is_valid("tone", "fast")
+    assert not custom.is_valid("tone", None)
+    assert custom.convert("tone", "soft") == "soft"

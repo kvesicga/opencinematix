@@ -39,16 +39,22 @@ class FakeQueue:
 
 
 class FakeCamera:
-    def __init__(self, look = "standard", error = None):
-        self.look = look
+    def __init__(self, preset = "off", error = None, noise_filter = "off", noise_error = None):
+        self.preset = preset
         self.error = error
+        self.noise_filter = noise_filter
+        self.noise_error = noise_error
         self.requests = []
 
     def get(self, parameter):
         self.requests.append(parameter)
         if self.error:
             raise self.error
-        return self.look
+        if parameter == "noise_filter":
+            if self.noise_error:
+                raise self.noise_error
+            return self.noise_filter
+        return self.preset
 
 
 class FakeClock:
@@ -77,11 +83,15 @@ def camera():
 @pytest.fixture
 def registry():
     return SimpleNamespace(
-        looks = {
-            "standard": {"label": "Standard", "style": None},
+        presets = {
+            "off": {"label": "Off", "style": None},
             "warm": {"label": "Warm", "style": "warm-style"},
             "mono": {"label": "Mono", "style": "mono-style"},
-        }
+        },
+        parameters = {
+            "preset": {"default": "off"},
+            "noise_filter": {"default": "off", "values": ["off", "on"]},
+        },
     )
 
 
@@ -126,67 +136,71 @@ def test_photo_at_construction_does_not_pause(recorder, queue, camera, registry,
     assert queue.calls == []
 
 
-def test_job_style_comes_from_look(coordinator, recorder, queue, camera, clock):
-    camera.look = "warm"
+def test_job_style_comes_from_preset(coordinator, recorder, queue, camera, clock):
+    camera.preset = "warm"
     shoot(recorder, clock, 100.0, 101.5)
 
-    assert queue.calls == [("submit", Job(100.0, 101.5, "warm-style"))]
+    assert queue.calls == [("submit", Job(100.0, 101.5, "warm-style", False))]
 
 
-def test_standard_look_submits_job_without_style(coordinator, recorder, queue, camera, clock):
-    camera.look = "standard"
+def test_off_preset_submits_job_without_style(coordinator, recorder, queue, camera, clock):
+    camera.preset = "off"
     shoot(recorder, clock, 10.0, 12.0)
 
-    assert queue.calls == [("submit", Job(10.0, 12.0, None))]
+    assert queue.calls == [("submit", Job(10.0, 12.0, None, False))]
 
 
-def test_look_is_read_from_look_parameter(coordinator, recorder, camera, clock):
+def test_preset_is_read_from_preset_parameter(coordinator, recorder, camera, clock):
     shoot(recorder, clock)
 
-    assert camera.requests == ["look"]
+    assert camera.requests == ["preset", "noise_filter"]
 
 
-def test_look_is_read_when_photo_begins(coordinator, recorder, queue, camera, clock):
-    camera.look = "warm"
+def test_preset_is_read_when_photo_begins(coordinator, recorder, queue, camera, clock):
+    camera.preset = "warm"
     clock.now = 100.0
     recorder.change(PHOTO)
-    camera.look = "mono"
+    camera.preset = "mono"
     clock.now = 102.0
     recorder.photo_recorded = True
     recorder.change(IDLE)
 
-    assert queue.calls == [("submit", Job(100.0, 102.0, "warm-style"))]
+    assert queue.calls == [("submit", Job(100.0, 102.0, "warm-style", False))]
 
 
-def test_look_change_to_off_during_photo_does_not_matter(coordinator, recorder, queue, camera, clock):
-    camera.look = "warm"
+def test_preset_change_to_off_during_photo_does_not_matter(coordinator, recorder, queue, camera, clock):
+    camera.preset = "warm"
     recorder.change(PHOTO)
-    camera.look = "off"
+    camera.preset = "off"
     recorder.photo_recorded = True
     recorder.change(IDLE)
 
     assert [call[0] for call in queue.calls] == ["submit"]
 
 
-def test_look_off_at_start_but_changed_later_submits_nothing(coordinator, recorder, queue, camera, clock):
-    camera.look = "off"
+def test_preset_off_at_start_but_changed_later_submits_job_without_style(
+    coordinator, recorder, queue, camera, clock
+):
+    camera.preset = "off"
+    clock.now = 5.0
     recorder.change(PHOTO)
-    camera.look = "warm"
+    camera.preset = "warm"
+    clock.now = 6.0
     recorder.photo_recorded = True
     recorder.change(IDLE)
 
-    assert queue.calls == []
+    assert queue.calls == [("submit", Job(5.0, 6.0, None, False))]
 
 
-def test_look_is_read_once_per_photo(coordinator, recorder, camera, clock):
+def test_preset_is_read_once_per_photo(coordinator, recorder, camera, clock):
     shoot(recorder, clock)
     shoot(recorder, clock)
 
-    assert camera.requests == ["look", "look"]
+    assert camera.requests == ["preset", "noise_filter", "preset", "noise_filter"]
 
 
 def test_camera_error_at_end_only_does_not_matter(coordinator, recorder, queue, camera, clock):
-    camera.look = "warm"
+    camera.preset = "warm"
     recorder.change(PHOTO)
     camera.error = RuntimeError("redis down")
     recorder.photo_recorded = True
@@ -201,15 +215,15 @@ def test_camera_error_at_start_gives_no_job_even_if_fixed_later(
     camera.error = RuntimeError("redis down")
     recorder.change(PHOTO)
     camera.error = None
-    camera.look = "warm"
+    camera.preset = "warm"
     recorder.photo_recorded = True
     recorder.change(IDLE)
 
     assert queue.calls == []
 
 
-def test_failed_look_read_does_not_reuse_earlier_look(coordinator, recorder, queue, camera, clock):
-    camera.look = "warm"
+def test_failed_preset_read_does_not_reuse_earlier_preset(coordinator, recorder, queue, camera, clock):
+    camera.preset = "warm"
     shoot(recorder, clock, 1.0, 2.0)
     queue.calls.clear()
     camera.error = RuntimeError("redis down")
@@ -219,14 +233,14 @@ def test_failed_look_read_does_not_reuse_earlier_look(coordinator, recorder, que
 
 
 def test_photo_not_recorded_submits_nothing(coordinator, recorder, queue, camera, clock):
-    camera.look = "warm"
+    camera.preset = "warm"
     shoot(recorder, clock, recorded = False)
 
     assert queue.calls == []
 
 
 def test_photo_recorded_is_read_when_photo_ends(coordinator, recorder, queue, camera, clock):
-    camera.look = "warm"
+    camera.preset = "warm"
     recorder.photo_recorded = True
     recorder.change(PHOTO)
     recorder.photo_recorded = False
@@ -236,15 +250,15 @@ def test_photo_recorded_is_read_when_photo_ends(coordinator, recorder, queue, ca
 
 
 def test_unrecorded_photo_does_not_stop_later_photos(coordinator, recorder, queue, camera, clock):
-    camera.look = "warm"
+    camera.preset = "warm"
     shoot(recorder, clock, 1.0, 2.0, recorded = False)
     shoot(recorder, clock, 3.0, 4.0)
 
-    assert queue.calls == [("submit", Job(3.0, 4.0, "warm-style"))]
+    assert queue.calls == [("submit", Job(3.0, 4.0, "warm-style", False))]
 
 
 def test_recorded_photo_turning_into_video_submits_nothing(coordinator, recorder, queue, camera, clock):
-    camera.look = "warm"
+    camera.preset = "warm"
     recorder.change(PHOTO)
     recorder.photo_recorded = True
     recorder.change(VIDEO)
@@ -254,7 +268,7 @@ def test_recorded_photo_turning_into_video_submits_nothing(coordinator, recorder
 
 
 def test_start_time_is_taken_when_photo_begins(coordinator, recorder, queue, camera, clock):
-    camera.look = "warm"
+    camera.preset = "warm"
     clock.now = 50.0
     recorder.change(PHOTO)
     clock.now = 75.0
@@ -266,52 +280,78 @@ def test_start_time_is_taken_when_photo_begins(coordinator, recorder, queue, cam
 
 
 def test_each_photo_gets_its_own_times(coordinator, recorder, queue, camera, clock):
-    camera.look = "warm"
+    camera.preset = "warm"
     shoot(recorder, clock, 10.0, 11.0)
     shoot(recorder, clock, 20.0, 21.0)
 
     assert queue.calls == [
-        ("submit", Job(10.0, 11.0, "warm-style")),
-        ("submit", Job(20.0, 21.0, "warm-style")),
+        ("submit", Job(10.0, 11.0, "warm-style", False)),
+        ("submit", Job(20.0, 21.0, "warm-style", False)),
     ]
 
 
-def test_look_off_submits_nothing(coordinator, recorder, queue, camera, clock):
-    camera.look = "off"
-    shoot(recorder, clock)
-
-    assert queue.calls == []
-
-
-def test_look_none_submits_nothing(coordinator, recorder, queue, camera, clock):
-    camera.look = None
-    shoot(recorder, clock)
-
-    assert queue.calls == []
-
-
-def test_unknown_look_submits_nothing(coordinator, recorder, queue, camera, clock):
-    camera.look = "sepia"
-    shoot(recorder, clock)
-
-    assert queue.calls == []
-
-
-def test_off_look_does_not_stop_later_photos(coordinator, recorder, queue, camera, clock):
-    camera.look = "off"
+def test_preset_off_submits_job_without_style(coordinator, recorder, queue, camera, clock):
+    camera.preset = "off"
     shoot(recorder, clock, 1.0, 2.0)
-    camera.look = "mono"
+
+    assert queue.calls == [("submit", Job(1.0, 2.0, None, False))]
+
+
+def test_preset_none_uses_default_style(coordinator, recorder, queue, camera, registry, clock):
+    registry.parameters["preset"]["default"] = "warm"
+    camera.preset = None
+    shoot(recorder, clock, 1.0, 2.0)
+
+    assert queue.calls == [("submit", Job(1.0, 2.0, "warm-style", False))]
+
+
+def test_unknown_preset_uses_default_style(coordinator, recorder, queue, camera, registry, clock):
+    registry.parameters["preset"]["default"] = "mono"
+    camera.preset = "sepia"
+    shoot(recorder, clock, 1.0, 2.0)
+
+    assert queue.calls == [("submit", Job(1.0, 2.0, "mono-style", False))]
+
+
+def test_preset_none_with_off_default_submits_job_without_style(coordinator, recorder, queue, camera, clock):
+    camera.preset = None
+    shoot(recorder, clock, 1.0, 2.0)
+
+    assert queue.calls == [("submit", Job(1.0, 2.0, None, False))]
+
+
+def test_unknown_preset_with_off_default_submits_job_without_style(coordinator, recorder, queue, camera, clock):
+    camera.preset = "sepia"
+    shoot(recorder, clock, 1.0, 2.0)
+
+    assert queue.calls == [("submit", Job(1.0, 2.0, None, False))]
+
+
+def test_empty_preset_uses_default_style(coordinator, recorder, queue, camera, registry, clock):
+    registry.parameters["preset"]["default"] = "warm"
+    camera.preset = ""
+    shoot(recorder, clock, 1.0, 2.0)
+
+    assert queue.calls == [("submit", Job(1.0, 2.0, "warm-style", False))]
+
+
+def test_off_preset_does_not_stop_later_photos(coordinator, recorder, queue, camera, clock):
+    camera.preset = "off"
+    shoot(recorder, clock, 1.0, 2.0)
+    camera.preset = "mono"
     shoot(recorder, clock, 3.0, 4.0)
 
-    assert queue.calls == [("submit", Job(3.0, 4.0, "mono-style"))]
+    assert queue.calls == [
+        ("submit", Job(1.0, 2.0, None, False)),
+        ("submit", Job(3.0, 4.0, "mono-style", False)),
+    ]
 
 
-def test_look_off_is_not_a_registry_entry_even_if_present(
-    coordinator, recorder, queue, camera, registry, clock
+def test_unrecorded_photo_with_unknown_preset_submits_nothing(
+    coordinator, recorder, queue, camera, clock
 ):
-    registry.looks["off"] = {"label": "Off", "style": "x"}
-    camera.look = "off"
-    shoot(recorder, clock)
+    camera.preset = "sepia"
+    shoot(recorder, clock, recorded = False)
 
     assert queue.calls == []
 
@@ -337,14 +377,14 @@ def test_recovers_after_camera_error(coordinator, recorder, queue, camera, clock
     camera.error = RuntimeError("redis down")
     shoot(recorder, clock, 1.0, 2.0)
     camera.error = None
-    camera.look = "warm"
+    camera.preset = "warm"
     shoot(recorder, clock, 3.0, 4.0)
 
-    assert queue.calls == [("submit", Job(3.0, 4.0, "warm-style"))]
+    assert queue.calls == [("submit", Job(3.0, 4.0, "warm-style", False))]
 
 
 def test_failed_photo_stop_submits_nothing_and_pauses(coordinator, recorder, queue, camera, clock):
-    camera.look = "warm"
+    camera.preset = "warm"
     recorder.change(PHOTO)
     recorder.change(VIDEO)
 
@@ -352,7 +392,7 @@ def test_failed_photo_stop_submits_nothing_and_pauses(coordinator, recorder, que
 
 
 def test_video_after_failed_photo_stop_resumes_on_idle(coordinator, recorder, queue, camera, clock):
-    camera.look = "warm"
+    camera.preset = "warm"
     recorder.change(PHOTO)
     recorder.change(VIDEO)
     recorder.change(IDLE)
@@ -374,7 +414,7 @@ def test_video_to_idle_resumes(coordinator, recorder, queue):
 
 
 def test_video_to_idle_submits_nothing(coordinator, recorder, queue, camera):
-    camera.look = "warm"
+    camera.preset = "warm"
     recorder.change(VIDEO)
     recorder.change(IDLE)
 
@@ -397,13 +437,13 @@ def test_idle_to_photo_does_not_touch_queue(coordinator, recorder, queue):
     assert queue.calls == []
 
 
-def test_photo_reads_look_when_it_begins(coordinator, recorder, camera):
+def test_photo_reads_preset_when_it_begins(coordinator, recorder, camera):
     recorder.change(PHOTO)
 
-    assert camera.requests == ["look"]
+    assert camera.requests == ["preset", "noise_filter"]
 
 
-def test_photo_end_does_not_read_look(coordinator, recorder, camera):
+def test_photo_end_does_not_read_preset(coordinator, recorder, camera):
     recorder.change(PHOTO)
     camera.requests.clear()
     recorder.photo_recorded = True
@@ -427,15 +467,15 @@ def test_repeated_state_does_nothing(coordinator, recorder, queue, camera, state
 
 
 def test_repeated_idle_after_photo_submits_once(coordinator, recorder, queue, camera, clock):
-    camera.look = "warm"
+    camera.preset = "warm"
     shoot(recorder, clock, 1.0, 2.0)
     recorder.change(IDLE)
 
-    assert queue.calls == [("submit", Job(1.0, 2.0, "warm-style"))]
+    assert queue.calls == [("submit", Job(1.0, 2.0, "warm-style", False))]
 
 
 def test_repeated_photo_keeps_first_start_time(coordinator, recorder, queue, camera, clock):
-    camera.look = "warm"
+    camera.preset = "warm"
     clock.now = 1.0
     recorder.change(PHOTO)
     clock.now = 2.0
@@ -444,7 +484,7 @@ def test_repeated_photo_keeps_first_start_time(coordinator, recorder, queue, cam
     recorder.photo_recorded = True
     recorder.change(IDLE)
 
-    assert queue.calls == [("submit", Job(1.0, 3.0, "warm-style"))]
+    assert queue.calls == [("submit", Job(1.0, 3.0, "warm-style", False))]
 
 
 def test_pause_resume_cycle_repeats(coordinator, recorder, queue):
@@ -491,7 +531,7 @@ def test_listener_calls_are_serialised(recorder, queue, registry, clock):
 def test_concurrent_listener_calls_submit_once_per_photo(
     coordinator, recorder, queue, camera, clock
 ):
-    camera.look = "warm"
+    camera.preset = "warm"
     listener = recorder.listeners[0]
     iterations = 200
 
@@ -518,3 +558,100 @@ def test_concurrent_listener_calls_submit_once_per_photo(
     submits = [call for call in queue.calls if call[0] == "submit"]
     assert len(submits) == iterations
     assert len(queue.calls) == iterations
+
+
+@pytest.mark.parametrize("value, expected", [("off", False), ("on", True)])
+def test_job_carries_noise_filter_read_at_photo_start(coordinator, recorder, queue, camera, clock, value, expected):
+    camera.noise_filter = value
+    shoot(recorder, clock, 1.0, 2.0)
+
+    assert queue.calls == [("submit", Job(1.0, 2.0, None, expected))]
+
+
+def test_noise_filter_is_read_right_after_preset(coordinator, recorder, camera):
+    recorder.change(PHOTO)
+
+    assert camera.requests == ["preset", "noise_filter"]
+
+
+def test_noise_filter_is_read_when_photo_begins(coordinator, recorder, queue, camera, clock):
+    camera.noise_filter = "on"
+    recorder.change(PHOTO)
+    camera.noise_filter = "off"
+    recorder.photo_recorded = True
+    recorder.change(IDLE)
+
+    assert queue.calls[0][1].noise_filter is True
+
+
+def test_noise_filter_end_does_not_read_again(coordinator, recorder, camera):
+    recorder.change(PHOTO)
+    camera.requests.clear()
+    recorder.photo_recorded = True
+    recorder.change(IDLE)
+
+    assert camera.requests == []
+
+
+def test_noise_filter_combines_with_preset_style(coordinator, recorder, queue, camera, clock):
+    camera.preset = "warm"
+    camera.noise_filter = "on"
+    shoot(recorder, clock, 1.0, 2.0)
+
+    assert queue.calls == [("submit", Job(1.0, 2.0, "warm-style", True))]
+
+
+@pytest.mark.parametrize("noise", [None, "", "OFF", "ON", "medium", 1, True])
+def test_unknown_noise_filter_counts_as_off(coordinator, recorder, queue, camera, clock, noise):
+    camera.noise_filter = noise
+    shoot(recorder, clock, 1.0, 2.0)
+
+    assert queue.calls == [("submit", Job(1.0, 2.0, None, False))]
+
+
+def test_noise_filter_read_error_counts_as_off_and_logs(coordinator, recorder, queue, camera, clock, caplog):
+    camera.preset = "warm"
+    camera.noise_error = RuntimeError("redis down")
+
+    with caplog.at_level(logging.WARNING):
+        shoot(recorder, clock, 1.0, 2.0)
+
+    assert queue.calls == [("submit", Job(1.0, 2.0, "warm-style", False))]
+    assert any(r.levelno >= logging.WARNING for r in caplog.records)
+
+
+def test_noise_filter_error_does_not_leak_into_next_photo(coordinator, recorder, queue, camera, clock):
+    camera.noise_error = RuntimeError("redis down")
+    shoot(recorder, clock, 1.0, 2.0)
+    camera.noise_error = None
+    camera.noise_filter = "on"
+    shoot(recorder, clock, 3.0, 4.0)
+
+    assert queue.calls[1] == ("submit", Job(3.0, 4.0, None, True))
+
+
+def test_noise_filter_does_not_carry_over_to_next_photo(coordinator, recorder, queue, camera, clock):
+    camera.noise_filter = "on"
+    shoot(recorder, clock, 1.0, 2.0)
+    camera.noise_filter = "off"
+    shoot(recorder, clock, 3.0, 4.0)
+
+    assert [call[1].noise_filter for call in queue.calls] == [True, False]
+
+
+def test_video_start_clears_noise_filter(coordinator, recorder, queue, camera, clock):
+    camera.noise_filter = "on"
+    recorder.change(PHOTO)
+    recorder.photo_recorded = True
+    recorder.change(VIDEO)
+    recorder.change(IDLE)
+
+    assert queue.calls == [("pause",), ("resume",)]
+
+
+def test_failed_preset_read_submits_nothing_even_with_noise_filter(coordinator, recorder, queue, camera, clock):
+    camera.error = RuntimeError("redis down")
+    camera.noise_filter = "on"
+    shoot(recorder, clock)
+
+    assert queue.calls == []

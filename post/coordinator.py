@@ -7,7 +7,7 @@ from post.queue import Job
 
 logger = logging.getLogger(__name__)
 
-OFF = "off"
+FAILED = object()
 
 
 class Coordinator:
@@ -19,7 +19,8 @@ class Coordinator:
         self.clock = clock
         self._state = recorder.state
         self._start = None
-        self._look = None
+        self._preset = FAILED
+        self._noise_filter = False
         self._lock = threading.Lock()
         if self._state == VIDEO:
             queue.pause()
@@ -38,28 +39,38 @@ class Coordinator:
         if state == PHOTO:
             if previous == IDLE:
                 self._start = self.clock()
-                self._look = self._read_look()
+                self._preset = self._read_preset()
+                self._noise_filter = self._read_noise_filter()
         elif state == VIDEO:
             self._start = None
-            self._look = None
+            self._preset = FAILED
+            self._noise_filter = False
             self.queue.pause()
         elif previous == PHOTO:
             self._submit()
         elif previous == VIDEO:
             self.queue.resume()
 
-    def _read_look(self):
+    def _read_preset(self):
         try:
-            return self.camera.get("look")
+            return self.camera.get("preset")
         except Exception:
-            logger.warning("could not read look, photo not developed", exc_info = True)
-            return None
+            logger.warning("could not read preset, photo not developed", exc_info = True)
+            return FAILED
+
+    def _read_noise_filter(self):
+        try:
+            return self.camera.get("noise_filter") == "on"
+        except Exception:
+            logger.warning("could not read noise_filter, using off", exc_info = True)
+            return False
 
     def _submit(self):
         start, self._start = self._start, None
-        look, self._look = self._look, None
-        if start is None or not self.recorder.photo_recorded:
+        preset, self._preset = self._preset, FAILED
+        noise_filter, self._noise_filter = self._noise_filter, False
+        if start is None or not self.recorder.photo_recorded or preset is FAILED:
             return
-        if look is None or look == OFF or look not in self.registry.looks:
-            return
-        self.queue.submit(Job(start, self.clock(), self.registry.looks[look]["style"]))
+        if preset not in self.registry.presets:
+            preset = self.registry.parameters["preset"]["default"]
+        self.queue.submit(Job(start, self.clock(), self.registry.presets[preset]["style"], noise_filter))

@@ -1,9 +1,14 @@
+import builtins
 import dataclasses
+import logging
 import subprocess
+import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
+from PIL import Image
 
 from post.developer import Developer
 from post.settings import PostSettings, load_settings
@@ -72,12 +77,13 @@ class FakeRun:
 
 
 class FakeImport:
-    def __init__(self):
+    def __init__(self, names=None):
         self.calls = []
+        self.names = names if names is not None else []
 
     def __call__(self, db_path, paths):
         self.calls.append((db_path, list(paths)))
-        return []
+        return list(self.names)
 
 
 @pytest.fixture
@@ -147,6 +153,26 @@ def test_load_settings_real_config():
     assert settings.workflow == "display-referred"
     assert settings.styles == Path("post/styles")
     assert settings.dng_timeout_s == 30
+    assert settings.chroma.scale == 4
+    assert settings.chroma.radius == 2
+    assert settings.chroma.eps == 50
+    assert settings.chroma.quality == 95
+
+
+def test_load_settings_chroma_defaults_when_block_missing(tmp_path):
+    chroma = load_settings(write_yaml(tmp_path)).chroma
+    assert (chroma.scale, chroma.radius, chroma.eps, chroma.quality) == (4, 2, 50, 95)
+    assert isinstance(chroma.eps, float)
+
+
+def test_load_settings_reads_chroma_block(tmp_path):
+    chroma = load_settings(
+        write_yaml(tmp_path, chroma={"scale": 2, "radius": 3, "eps": 12.5, "quality": 80})
+    ).chroma
+    assert chroma.scale == 2
+    assert chroma.radius == 3
+    assert chroma.eps == 12.5
+    assert chroma.quality == 80
 
 
 def test_load_settings_types(tmp_path):
@@ -227,9 +253,6 @@ def test_command_with_style(developer, settings, dng, tmp_path):
     partial = tmp_path / "p.jpg"
     configdir = tmp_path / "cfg" / "w0"
     assert developer.command(dng, partial, "my|style", configdir) == [
-        "nice",
-        "-n",
-        "10",
         "ionice",
         "-c",
         "3",
@@ -253,9 +276,6 @@ def test_command_without_style(developer, dng, tmp_path, style):
     partial = tmp_path / "p.jpg"
     configdir = tmp_path / "cfg" / "w0"
     assert developer.command(dng, partial, style, configdir) == [
-        "nice",
-        "-n",
-        "10",
         "ionice",
         "-c",
         "3",
@@ -280,11 +300,14 @@ def test_command_keeps_full_resolution(developer, dng, tmp_path):
 
 def test_command_uses_settings(settings, popen, run, importer, dng, tmp_path):
     changed = dataclasses.replace(
-        settings, nice=3, darktable="dt", workflow="scene-referred"
+        settings, nice=7, darktable="dt", workflow="scene-referred"
     )
     developer = Developer(changed, popen=popen, run=run, import_styles=importer)
     command = developer.command(dng, tmp_path / "p.jpg", None, tmp_path)
-    assert command[:7] == ["nice", "-n", "3", "ionice", "-c", "3", "dt"]
+    assert command[:5] == ["ionice", "-c", "3", "dt", str(dng)]
+    assert "nice" not in command
+    assert "-n" not in command
+    assert "7" not in command
     assert command[-1] == "plugins/darkroom/workflow=scene-referred"
 
 
@@ -393,7 +416,7 @@ def test_develop_success_moves_file(developer, settings, popen, dng, tmp_path):
     developer.clear_partial()
     partial = developer.partial_dir / "clip_0001.jpg"
     popen.process = FakeProcess(0, create=partial)
-    result = developer.develop(dng, "style", tmp_path / "cfg")
+    result = developer.develop(dng, "style", "off", tmp_path / "cfg")
     final = settings.media / "JPEG" / "clip_0001.jpg"
     assert result == final
     assert final.read_bytes() == b"jpeg"
@@ -414,7 +437,7 @@ def test_develop_creates_missing_partial_dir(developer, settings, popen, dng, tm
     developer.popen = spy
     assert not developer.partial_dir.exists()
 
-    result = developer.develop(dng, "style", tmp_path / "cfg")
+    result = developer.develop(dng, "style", "off", tmp_path / "cfg")
 
     assert seen == [True]
     assert result == settings.media / "JPEG" / "clip_0001.jpg"
@@ -425,7 +448,7 @@ def test_develop_calls_popen_with_command(developer, popen, dng, tmp_path):
     developer.clear_partial()
     partial = developer.partial_dir / "clip_0001.jpg"
     configdir = tmp_path / "cfg"
-    developer.develop(dng, "style", configdir)
+    developer.develop(dng, "style", "off", configdir)
     args, kwargs = popen.calls[0]
     assert args == developer.command(dng, partial, "style", configdir)
     assert kwargs["stdout"] == subprocess.DEVNULL
@@ -433,12 +456,12 @@ def test_develop_calls_popen_with_command(developer, popen, dng, tmp_path):
 
 
 def test_develop_starts_new_session(developer, popen, dng, tmp_path):
-    developer.develop(dng, None, tmp_path)
+    developer.develop(dng, None, "off", tmp_path)
     assert popen.calls[0][1]["start_new_session"] is True
 
 
 def test_develop_without_style_omits_style_flag(developer, popen, dng, tmp_path):
-    developer.develop(dng, None, tmp_path)
+    developer.develop(dng, None, "off", tmp_path)
     assert "--style" not in popen.calls[0][0]
 
 
@@ -446,19 +469,19 @@ def test_develop_failure_removes_partial(developer, popen, dng, tmp_path):
     developer.clear_partial()
     partial = developer.partial_dir / "clip_0001.jpg"
     popen.process = FakeProcess(1, create=partial)
-    assert developer.develop(dng, "style", tmp_path) is None
+    assert developer.develop(dng, "style", "off", tmp_path) is None
     assert not partial.exists()
     assert not developer.output_path(dng).exists()
 
 
 def test_develop_failure_without_partial(developer, popen, dng, tmp_path):
     popen.process = FakeProcess(2)
-    assert developer.develop(dng, "style", tmp_path) is None
+    assert developer.develop(dng, "style", "off", tmp_path) is None
 
 
 def test_develop_success_code_without_file(developer, popen, dng, tmp_path):
     popen.process = FakeProcess(0)
-    assert developer.develop(dng, "style", tmp_path) is None
+    assert developer.develop(dng, "style", "off", tmp_path) is None
     assert not developer.output_path(dng).exists()
 
 
@@ -474,7 +497,7 @@ def test_develop_removes_stale_partial_before_start(developer, popen, dng, tmp_p
             return 0
 
     popen.process = Checking()
-    assert developer.develop(dng, "style", tmp_path) is None
+    assert developer.develop(dng, "style", "off", tmp_path) is None
     assert seen == [False]
 
 
@@ -482,13 +505,13 @@ def test_develop_stale_partial_not_published(developer, popen, dng, tmp_path):
     developer.clear_partial()
     (developer.partial_dir / "clip_0001.jpg").write_bytes(b"stale")
     popen.process = FakeProcess(0)
-    assert developer.develop(dng, "style", tmp_path) is None
+    assert developer.develop(dng, "style", "off", tmp_path) is None
     assert not developer.output_path(dng).exists()
 
 
 def test_develop_on_start_receives_process(developer, popen, dng, tmp_path):
     received = []
-    developer.develop(dng, "style", tmp_path, on_start=received.append)
+    developer.develop(dng, "style", "off", tmp_path, on_start=received.append)
     assert received == [popen.process]
 
 
@@ -497,6 +520,7 @@ def test_develop_on_start_called_before_wait(developer, popen, dng, tmp_path):
     developer.develop(
         dng,
         "style",
+        "off",
         tmp_path,
         on_start=lambda process: states.append(process.waited),
     )
@@ -505,14 +529,14 @@ def test_develop_on_start_called_before_wait(developer, popen, dng, tmp_path):
 
 
 def test_develop_without_on_start(developer, dng, tmp_path):
-    assert developer.develop(dng, "style", tmp_path) is None
+    assert developer.develop(dng, "style", "off", tmp_path) is None
 
 
 def test_develop_popen_oserror(settings, run, importer, dng, tmp_path):
     popen = FakePopen(error=OSError("no such file"))
     developer = Developer(settings, popen=popen, run=run, import_styles=importer)
     called = []
-    assert developer.develop(dng, "style", tmp_path, on_start=called.append) is None
+    assert developer.develop(dng, "style", "off", tmp_path, on_start=called.append) is None
     assert called == []
 
 
@@ -521,14 +545,14 @@ def test_develop_popen_oserror_leaves_no_partial(settings, run, importer, dng, t
     developer = Developer(settings, popen=popen, run=run, import_styles=importer)
     developer.clear_partial()
     (developer.partial_dir / "clip_0001.jpg").write_bytes(b"stale")
-    assert developer.develop(dng, "style", tmp_path) is None
+    assert developer.develop(dng, "style", "off", tmp_path) is None
     assert not developer.output_path(dng).exists()
 
 
 def test_develop_failure_logs_warning(developer, popen, dng, tmp_path, caplog):
     popen.process = FakeProcess(1)
     with caplog.at_level("WARNING"):
-        developer.develop(dng, "style", tmp_path)
+        developer.develop(dng, "style", "off", tmp_path)
     assert any(r.levelname == "WARNING" for r in caplog.records)
 
 
@@ -560,3 +584,290 @@ def test_clear_partial_is_repeatable(developer):
     developer.clear_partial()
     developer.clear_partial()
     assert developer.partial_dir.is_dir()
+
+
+@pytest.mark.parametrize("noise_filter", [False, True])
+def test_develop_command_is_the_same_with_and_without_filter(developer, popen, dng, tmp_path, noise_filter):
+    configdir = tmp_path / "cfg"
+    developer.develop(dng, "style", noise_filter, configdir)
+    command = popen.calls[0][0]
+    partial = developer.partial_dir / "clip_0001.jpg"
+
+    assert command == developer.command(dng, partial, "style", configdir)
+
+
+def test_develop_accepts_noise_filter_as_third_positional(developer, popen, dng, tmp_path):
+    developer.develop(dng, None, True, tmp_path, on_start = None)
+
+
+def style_arg(command):
+    return command[command.index("--style") + 1] if "--style" in command else None
+
+
+def test_setup_only_imports_styles(settings, popen, run):
+    importer = FakeImport(names=["s1", "s2"])
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer)
+
+    configdir = developer.setup(0)
+
+    assert [call[0] for call in importer.calls] == [configdir / "data.db"]
+
+
+class FakeFilter:
+    def __init__(self, error=None, final=None):
+        self.calls = []
+        self.error = error
+        self.final = final
+        self.final_existed = []
+
+    def __call__(self, src, dst, *args, **kwargs):
+        self.calls.append((src, dst, args, kwargs))
+        if self.final is not None:
+            self.final_existed.append(self.final.exists())
+        if self.error:
+            raise self.error
+        Path(dst).write_bytes(b"filtered")
+
+
+def make_filtered(settings, popen, run, importer, dng, filter_file, set_nice=None):
+    return Developer(
+        settings, popen=popen, run=run, import_styles=importer,
+        filter_file=filter_file, set_nice=set_nice or (lambda n: None),
+    )
+
+
+def test_setup_sets_nice_once(settings, popen, run, importer):
+    levels = []
+    developer = Developer(
+        settings, popen=popen, run=run, import_styles=importer,
+        filter_file=FakeFilter(), set_nice=levels.append,
+    )
+    developer.setup(0)
+    assert levels == [10]
+
+
+def test_setup_sets_nice_from_settings(settings, popen, run, importer):
+    levels = []
+    changed = dataclasses.replace(settings, nice=3)
+    Developer(
+        changed, popen=popen, run=run, import_styles=importer,
+        filter_file=FakeFilter(), set_nice=levels.append,
+    ).setup(0)
+    assert levels == [3]
+
+
+def test_filter_filters_partial_before_move(settings, popen, run, importer, dng, tmp_path):
+    final = settings.media / "JPEG" / "clip_0001.jpg"
+    fake = FakeFilter(final=final)
+    developer = make_filtered(settings, popen, run, importer, dng, fake)
+    partial = developer.partial_dir / "clip_0001.jpg"
+    popen.process = FakeProcess(0, create=partial)
+
+    result = developer.develop(dng, "style", True, tmp_path)
+
+    assert result == final
+    assert len(fake.calls) == 1
+    src, dst, args, kwargs = fake.calls[0]
+    assert src == partial
+    assert dst == partial
+    assert fake.final_existed == [False]
+    assert final.read_bytes() == b"filtered"
+    assert not partial.exists()
+
+
+def test_filter_passes_chroma_settings(settings, popen, run, importer, dng, tmp_path):
+    from post.settings import ChromaSettings
+
+    changed = dataclasses.replace(settings, chroma=ChromaSettings(scale=2, radius=3, eps=12.5, quality=80))
+    fake = FakeFilter()
+    developer = make_filtered(changed, popen, run, importer, dng, fake)
+    popen.process = FakeProcess(0, create=developer.partial_dir / "clip_0001.jpg")
+
+    developer.develop(dng, "style", True, tmp_path)
+
+    src, dst, args, kwargs = fake.calls[0]
+    values = list(args) + [kwargs[k] for k in ("scale", "radius", "eps", "quality") if k in kwargs]
+    assert values == [2, 3, 12.5, 80]
+
+
+def test_filter_error_keeps_unfiltered_jpeg(settings, popen, run, importer, dng, tmp_path, caplog):
+    fake = FakeFilter(error=RuntimeError("boom"))
+    developer = make_filtered(settings, popen, run, importer, dng, fake)
+    popen.process = FakeProcess(0, create=developer.partial_dir / "clip_0001.jpg")
+
+    with caplog.at_level("WARNING"):
+        result = developer.develop(dng, "style", True, tmp_path)
+
+    final = settings.media / "JPEG" / "clip_0001.jpg"
+    assert result == final
+    assert final.read_bytes() == b"jpeg"
+    assert not (developer.partial_dir / "clip_0001.jpg").exists()
+    assert any(r.levelno == logging.WARNING for r in caplog.records)
+
+
+def test_filter_off_never_filters(settings, popen, run, importer, dng, tmp_path):
+    fake = FakeFilter()
+    developer = make_filtered(settings, popen, run, importer, dng, fake)
+    popen.process = FakeProcess(0, create=developer.partial_dir / "clip_0001.jpg")
+
+    result = developer.develop(dng, "style", False, tmp_path)
+
+    assert result is not None
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("code", [1, 2])
+def test_filter_failed_darktable_never_filters(settings, popen, run, importer, dng, tmp_path, code):
+    fake = FakeFilter()
+    developer = make_filtered(settings, popen, run, importer, dng, fake)
+    popen.process = FakeProcess(code, create=developer.partial_dir / "clip_0001.jpg")
+
+    assert developer.develop(dng, "style", True, tmp_path) is None
+    assert fake.calls == []
+
+
+def test_filter_missing_partial_never_filters(settings, popen, run, importer, dng, tmp_path):
+    fake = FakeFilter()
+    developer = make_filtered(settings, popen, run, importer, dng, fake)
+    popen.process = FakeProcess(0)
+
+    assert developer.develop(dng, "style", True, tmp_path) is None
+    assert fake.calls == []
+
+
+def test_filter_popen_error_never_filters(settings, run, importer, dng, tmp_path):
+    fake = FakeFilter()
+    developer = make_filtered(settings, FakePopen(error=OSError("x")), run, importer, dng, fake)
+    assert developer.develop(dng, "style", True, tmp_path) is None
+    assert fake.calls == []
+
+
+def test_filter_command_is_plain_style(settings, popen, run, importer, dng, tmp_path):
+    developer = make_filtered(settings, popen, run, importer, dng, FakeFilter())
+    configdir = developer.setup(0)
+
+    developer.develop(dng, "style", True, configdir)
+
+    partial = developer.partial_dir / "clip_0001.jpg"
+    assert popen.calls[0][0] == developer.command(dng, partial, "style", configdir)
+    assert style_arg(popen.calls[0][0]) == "style"
+
+
+def test_default_set_nice_is_callable(settings, popen, run, importer):
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer)
+    assert callable(developer.set_nice)
+
+
+def test_command_has_no_nice_prefix(developer, dng, tmp_path):
+    command = developer.command(dng, tmp_path / "p.jpg", "s", tmp_path)
+    assert command[:4] == ["ionice", "-c", "3", "darktable-cli"]
+    assert "nice" not in command
+    assert "10" not in command
+
+
+def test_setup_still_sets_nice_from_settings(settings, popen, run, importer):
+    levels = []
+    developer = make_filtered(settings, popen, run, importer, None, FakeFilter(), set_nice=levels.append)
+    developer.setup(0)
+    assert levels == [settings.nice]
+
+
+def noisy_jpeg(path):
+    rng = np.random.default_rng(5)
+    noisy = np.clip(np.full((96, 128, 3), 128.0) + rng.normal(0, 18, (96, 128, 3)), 0, 255).astype(np.uint8)
+    Image.fromarray(noisy, "RGB").save(path, quality=95, subsampling=0)
+
+
+def develop_with_jpeg(developer, popen, dng, tmp_path, source):
+    partial = developer.partial_dir / "clip_0001.jpg"
+
+    class Writer(FakeProcess):
+        def wait(self):
+            partial.write_bytes(source.read_bytes())
+            return 0
+
+    popen.process = Writer()
+    return developer.develop(dng, "style", True, tmp_path)
+
+
+def test_default_filter_filters_real_jpeg(settings, popen, run, importer, dng, tmp_path):
+    source = tmp_path / "input.jpg"
+    noisy_jpeg(source)
+    developer = Developer(
+        settings, popen=popen, run=run, import_styles=importer, set_nice=lambda n: None
+    )
+    result = develop_with_jpeg(developer, popen, dng, tmp_path, source)
+    assert result.read_bytes() != source.read_bytes()
+    assert chroma_noise(result) < chroma_noise(source) * 0.7
+
+
+def test_import_developer_does_not_import_chroma_or_cv2():
+    root = Path(__file__).resolve().parent.parent
+    out = subprocess.run(
+        [sys.executable, "-c", "import post.developer, sys; print('cv2' in sys.modules, 'post.chroma' in sys.modules)"],
+        cwd=root, capture_output=True, text=True, check=True,
+    )
+    assert out.stdout.strip() == "False False"
+
+
+def test_default_filter_import_error_keeps_unfiltered_jpeg(
+    settings, popen, run, importer, dng, tmp_path, caplog, monkeypatch
+):
+    source = tmp_path / "input.jpg"
+    noisy_jpeg(source)
+    developer = Developer(
+        settings, popen=popen, run=run, import_styles=importer, set_nice=lambda n: None
+    )
+    real_import = builtins.__import__
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "post.chroma" or (name == "post" and "chroma" in (fromlist or ())):
+            raise ImportError("no cv2")
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    with caplog.at_level("WARNING"):
+        result = develop_with_jpeg(developer, popen, dng, tmp_path, source)
+
+    assert result == settings.media / "JPEG" / "clip_0001.jpg"
+    assert result.read_bytes() == source.read_bytes()
+    assert not (developer.partial_dir / "clip_0001.jpg").exists()
+    assert any(r.levelno == logging.WARNING for r in caplog.records)
+
+
+def chroma_noise(path):
+    with Image.open(path) as img:
+        cc = np.asarray(img.convert("YCbCr")).astype(np.float64)[..., 1:]
+    return cc.std()
+
+
+def test_real_filter_reduces_chroma_noise(settings, run, importer, dng, tmp_path):
+    rng = np.random.default_rng(5)
+    base = np.full((96, 128, 3), 128.0)
+    noisy = np.clip(base + rng.normal(0, 18, base.shape), 0, 255).astype(np.uint8)
+    reference = tmp_path / "input.jpg"
+    Image.fromarray(noisy, "RGB").save(reference, quality=95, subsampling=0)
+
+    popen = FakePopen()
+    developer = Developer(
+        settings, popen=popen, run=run, import_styles=importer,
+        set_nice=lambda n: None,
+    )
+    partial = developer.partial_dir / "clip_0001.jpg"
+
+    class Writer(FakeProcess):
+        def wait(self):
+            partial.write_bytes(reference.read_bytes())
+            return 0
+
+    popen.process = Writer()
+
+    result = developer.develop(dng, "style", True, tmp_path)
+
+    assert result == settings.media / "JPEG" / "clip_0001.jpg"
+    assert result.exists()
+    assert not partial.exists()
+    with Image.open(result) as img:
+        assert img.format == "JPEG"
+        assert img.size == (128, 96)
+    assert chroma_noise(result) < chroma_noise(reference) * 0.7

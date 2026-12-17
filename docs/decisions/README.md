@@ -20,6 +20,7 @@ rather than an edit.
 | [0009](0009-restore-last-values.md) | Restore the last values when the camera starts |
 | [0010](0010-white-balance-kelvin.md) | White balance in Kelvin through colour gains |
 | [0011](0011-photo-development.md) | Develop photos to JPEG with darktable in a background queue |
+| [0012](0012-presets-and-noise.md) | Presets instead of looks, and chroma noise reduction |
 
 Open decisions carried over from the project plan:
 
