@@ -178,7 +178,7 @@ def test_tall_image_is_pillarboxed(make_driver):
 def test_small_image_is_scaled_up_to_fit(make_driver):
     driver, device, stride = make_driver()
 
-    driver.show(Image.new("RGB", (2, 1), (255, 255, 255)))
+    driver.show(Image.new("RGB", (4, 1), (255, 255, 255)))
 
     black = [b"\x00\x00"] * WIDTH
     white = [b"\xff\xff"] * WIDTH
