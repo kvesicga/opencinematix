@@ -44,7 +44,7 @@ def config_txt(text):
         elif inside:
             if stripped == END:
                 inside = False
-        else:
+        elif stripped not in CONFIG_LINES[1:]:
             kept.append(line)
     while kept and not kept[-1].strip():
         kept.pop()
