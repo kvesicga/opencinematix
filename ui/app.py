@@ -2,10 +2,14 @@ import logging
 import os
 import signal
 import threading
+from pathlib import Path
 
 from control.recorder import IDLE, VIDEO
 
 logger = logging.getLogger(__name__)
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_MEDIA = Path("/media/RAW")
 
 TARGETS = {
     "menu.rotate": ("RelativeDelta", True),
@@ -21,13 +25,17 @@ TICK_SECONDS = 0.25
 
 
 class MenuApp:
-    def __init__(self, controller, display, recorder = None, queue = None, viewer = None, trigger = None):
+    def __init__(self, controller, display, recorder = None, queue = None, viewer = None, trigger = None,
+        media_ok = None,
+    ):
         self.controller = controller
         self.display = display
         self.recorder = recorder
         self.queue = queue
         self.viewer = viewer
         self.trigger = trigger
+        self.media_ok = media_ok
+        self.media_shown = None
         self.lock = threading.Lock()
         self.closed = False
         if recorder is not None:
@@ -46,7 +54,9 @@ class MenuApp:
 
         state = IDLE if self.recorder is None else self.recorder.state
         pending = self._pending()
-        if state == IDLE and pending == 0:
+        media = self._media()
+        self.media_shown = media
+        if state == IDLE and pending == 0 and media:
             lines, selected = self.controller.view(self.display.capacity)
             self.display.show(lines, selected)
             return
@@ -54,6 +64,8 @@ class MenuApp:
         if state == VIDEO:
             seconds = int(self.recorder.elapsed() or 0)
             status = f"REC {seconds // 60:02d}:{seconds % 60:02d}"
+        elif state == IDLE and not media:
+            status = "NO MEDIA"
         elif state == IDLE:
             status = f"DEV {pending}"
         else:
@@ -87,6 +99,8 @@ class MenuApp:
                 return
             if pressed and self.viewer is not None and self.viewer.active:
                 return
+            if pressed and not self._media() and self._state() == IDLE:
+                return
         self.trigger.on_state(pressed)
 
     def refresh(self):
@@ -96,6 +110,9 @@ class MenuApp:
             self._render_logged()
 
     def tick(self):
+        if self.media_ok is not None and self._media() != self.media_shown:
+            self.refresh()
+            return
         if (self.recorder is None or self.recorder.state == IDLE) and self._pending() == 0:
             return
         self.refresh()
@@ -110,6 +127,18 @@ class MenuApp:
             if state != IDLE or (self.trigger is not None and self.trigger.held):
                 return
         self.viewer.toggle()
+
+    def _state(self):
+        return IDLE if self.recorder is None else self.recorder.state
+
+    def _media(self):
+        if self.media_ok is None:
+            return True
+        try:
+            return bool(self.media_ok())
+        except Exception:
+            logger.exception("media check failed")
+            return True
 
     def _pending(self):
         return 0 if self.queue is None else self.queue.pending()
@@ -148,7 +177,7 @@ def fan_out(*handlers):
     return call
 
 
-def main(stop = None, path = "config/controls.yaml", post_path = "config/post.yaml"):
+def main(stop = None, path = None, post_path = None):
     from control.camera_state import CameraState
     from control.recorder import Recorder
     from control.redis_client import RedisClient
@@ -162,13 +191,18 @@ def main(stop = None, path = "config/controls.yaml", post_path = "config/post.ya
 
     logging.basicConfig(level = logging.INFO)
 
+    if path is None:
+        path = ROOT / "config" / "controls.yaml"
+    if post_path is None:
+        post_path = ROOT / "config" / "post.yaml"
+
     install_handlers = stop is None
     if install_handlers:
         stop = threading.Event()
 
     controls = load_controls(path, TARGETS)
     bindings = controls.bindings
-    parameters = ParameterRegistry("config/parameters.yaml")
+    parameters = ParameterRegistry(ROOT / "config" / "parameters.yaml")
     client = RedisClient()
     camera = CameraState(parameters, client)
     controller = MenuController(parameters, camera)
@@ -197,6 +231,7 @@ def main(stop = None, path = "config/controls.yaml", post_path = "config/post.ya
     try:
         queue = None
         jpeg_folder = None
+        media_folder = DEFAULT_MEDIA
         if os.path.exists(post_path):
             from post.clips import ClipFinder
             from post.coordinator import Coordinator
@@ -205,6 +240,7 @@ def main(stop = None, path = "config/controls.yaml", post_path = "config/post.ya
             from post.settings import load_settings
 
             settings = load_settings(post_path)
+            media_folder = settings.media
             developer = Developer(settings)
             if os.path.ismount(settings.media):
                 developer.clear_partial()
@@ -250,7 +286,8 @@ def main(stop = None, path = "config/controls.yaml", post_path = "config/post.ya
             viewer = Viewer(jpeg_folder, surface, camera.show_preview)
 
         app = MenuApp(
-            controller, display, recorder, queue, viewer = viewer, trigger = trigger
+            controller, display, recorder, queue, viewer = viewer, trigger = trigger,
+            media_ok = lambda: os.path.ismount(media_folder),
         )
         if viewer is not None:
             stages["trigger"].append(("viewer.close", viewer.close))
