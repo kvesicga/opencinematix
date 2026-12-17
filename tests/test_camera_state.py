@@ -343,3 +343,55 @@ def test_remote_awb_or_gains_alone_are_not_reported(watched_camera, other_client
 
     assert not watched_camera.recorder.wait(0.5)
     assert watched_camera.recorder.calls == []
+
+
+@pytest.mark.parametrize("visible, expected", [(True, "1"), (False, "0")])
+def test_show_preview_writes_the_preview_key(camera, redis_db, visible, expected):
+    camera.show_preview(visible)
+
+    assert redis_db.get("preview_visible") == expected
+
+
+def test_show_preview_can_flip_back_and_forth(camera, redis_db):
+    camera.show_preview(False)
+    camera.show_preview(True)
+
+    assert redis_db.get("preview_visible") == "1"
+
+
+def test_show_preview_publishes_on_the_controls_channel(camera, controls_listener):
+    camera.show_preview(False)
+
+    assert _collect_keys(controls_listener, 1) == ["preview_visible"]
+
+
+def test_show_preview_is_not_blocked_while_recording(camera, redis_db):
+    redis_db.set("is_recording", "1")
+
+    camera.show_preview(False)
+
+    assert redis_db.get("preview_visible") == "0"
+
+
+def test_show_preview_goes_through_the_client_set():
+    calls = []
+
+    class Client:
+        def set(self, key, value):
+            calls.append((key, value))
+
+    CameraState(None, Client()).show_preview(True)
+
+    assert calls == [("preview_visible", 1)]
+
+
+def test_show_preview_false_sends_zero_through_the_client():
+    calls = []
+
+    class Client:
+        def set(self, key, value):
+            calls.append((key, value))
+
+    CameraState(None, Client()).show_preview(False)
+
+    assert calls == [("preview_visible", 0)]

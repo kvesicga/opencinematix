@@ -80,6 +80,8 @@ def test_targets_declared(app_module):
         "menu.press": ("DiscreteTrigger", True),
         "menu.display": ("TextSurface", True),
         "recording.trigger": ("TwoState", False),
+        "viewer.toggle": ("DiscreteTrigger", False),
+        "viewer.display": ("ImageSurface", False),
     }
 
 
@@ -109,12 +111,22 @@ def test_real_controls_file_loads(app_module):
             "driver": "oled_display",
             "config": {"port": 1, "address": 0x3c, "rotate": 1},
         },
+        "view_button": {
+            "driver": "push_button",
+            "config": {"pin": 6, "debounce_ms": 50},
+        },
+        "hdmi": {
+            "driver": "framebuffer",
+            "config": {"device": "/dev/fb0"},
+        },
     }
     assert controls.bindings == {
         "menu.rotate": {"device": "menu_encoder", "options": {}},
         "menu.press": {"device": "menu_button", "options": {}},
         "menu.display": {"device": "oled", "options": {}},
         "recording.trigger": {"device": "rec_button", "options": {"hold_ms": 1500}},
+        "viewer.toggle": {"device": "view_button", "options": {}},
+        "viewer.display": {"device": "hdmi", "options": {}},
     }
 
 
@@ -942,6 +954,10 @@ class Hardware:
         self.queue = None
         self.coordinator = None
         self.close_snapshot = None
+        self.viewer = None
+        self.viewer_args = None
+        self.surface = None
+        self.preview_calls = []
 
 
 @pytest.fixture
@@ -987,6 +1003,44 @@ def hw(monkeypatch):
         def __init__(self, *args, **kwargs):
             hw.log.append("camera")
 
+        def show_preview(self, visible):
+            hw.log.append(f"camera.show_preview.{visible}")
+            hw.preview_calls.append(visible)
+
+    class Surface:
+        def __init__(self, *args, **kwargs):
+            hw.log.append("framebuffer.new")
+            hw.surface = self
+            hw.device_kwargs["framebuffer"] = kwargs
+
+        def show(self, image):
+            hw.log.append("framebuffer.show")
+
+        def clear(self):
+            hw.log.append("framebuffer.clear")
+
+        def close(self):
+            hw.log.append("framebuffer.close")
+
+    class Viewer:
+        def __init__(self, *args, **kwargs):
+            hw.log.append("viewer.new")
+            hw.viewer = self
+            hw.viewer_args = (args, kwargs)
+            self.active = False
+            self.rotations = []
+
+        def toggle(self):
+            hw.log.append("viewer.toggle")
+            self.active = not self.active
+
+        def rotate(self, steps):
+            hw.log.append("viewer.rotate")
+            self.rotations.append(steps)
+
+        def close(self):
+            hw.log.append("viewer.close")
+
     class Recorder:
         def __init__(self, camera, *args, **kwargs):
             hw.log.append("recorder")
@@ -1028,9 +1082,11 @@ def hw(monkeypatch):
             hw.trigger = self
             self.recorder = recorder
             self.hold_ms = hold_ms
+            self.held = False
 
         def on_state(self, pressed):
             hw.log.append(f"trigger.on_state.{pressed}")
+            self.held = pressed
 
         def close(self):
             hw.log.append("trigger.close")
@@ -1125,7 +1181,7 @@ def hw(monkeypatch):
         hw.post_log.append("settings.load")
         hw.settings_path = path
         hw.settings = types.SimpleNamespace(
-            media = Path("/media/RAW"), workers = 3, dng_timeout_s = 12.5
+            media = Path("/media/RAW"), output = "JPEG", workers = 3, dng_timeout_s = 12.5
         )
         return hw.settings
 
@@ -1194,7 +1250,9 @@ def hw(monkeypatch):
         "control.recorder": ("Recorder", Recorder),
         "control.redis_client": ("RedisClient", Client),
         "control.restorer": ("Restorer", Restorer),
+        "core.hal.drivers.framebuffer": ("Framebuffer", Surface),
         "core.hal.drivers.oled_display": ("OledDisplay", Display),
+        "ui.viewer": ("Viewer", Viewer),
         "core.hal.drivers.push_button": ("PushButton", Button),
         "core.hal.drivers.rotary_encoder": ("RotaryEncoder", Encoder),
         "core.parameters": ("ParameterRegistry", Registry),
@@ -1213,7 +1271,10 @@ REC_BUTTON = "button5"
 INPUT_CLOSES = ["encoder.close", f"{MENU_BUTTON}.close", f"{REC_BUTTON}.close"]
 
 
-def controls_data(rec = True, hold = 500, shared = False, spare = False, rotate = True):
+def controls_data(
+    rec = True, hold = 500, shared = False, spare = False, rotate = True,
+    view = False, hdmi = False,
+):
     oled = {"port": 1, "address": 0x3c}
     if rotate:
         oled["rotate"] = 1
@@ -1242,6 +1303,14 @@ def controls_data(rec = True, hold = 500, shared = False, spare = False, rotate 
         bindings.append(binding)
     if spare:
         devices.append({"id": "spare", "driver": "push_button", "config": {"pin": 6}})
+    if view:
+        devices.append({"id": "view_button", "driver": "push_button", "config": {"pin": 6}})
+        bindings.append({"from": "view_button", "to": "viewer.toggle"})
+    if hdmi:
+        devices.append(
+            {"id": "hdmi", "driver": "framebuffer", "config": {"device": "/dev/fb0"}}
+        )
+        bindings.append({"from": "hdmi", "to": "viewer.display"})
     return {"devices": devices, "bindings": bindings}
 
 
@@ -2118,3 +2187,699 @@ def test_main_closes_started_queue_when_display_fails(app_module, hw, post_file)
         app_module.main(stopped(), post_path = post_file)
 
     assert hw.post_log.count("queue.close") == 1
+
+
+class FakeViewer:
+    def __init__(self, active = False, error = None):
+        self.active = active
+        self.error = error
+        self.calls = []
+
+    def toggle(self):
+        self.calls.append(("toggle",))
+        if self.error:
+            raise self.error
+        self.active = not self.active
+
+    def rotate(self, steps):
+        self.calls.append(("rotate", steps))
+        if self.error:
+            raise self.error
+
+
+class FakeHeldTrigger:
+    def __init__(self, held = False):
+        self.held = held
+        self.states = []
+
+    def on_state(self, pressed):
+        self.states.append(pressed)
+
+
+def make_viewer_app(
+    app_module, controller, display, state = "idle", pending = 0,
+    active = False, held = None, viewer_error = None,
+):
+    viewer = FakeViewer(active, viewer_error)
+    recorder = FakeRecorder(state)
+    queue = FakeQueue(pending)
+    trigger = None if held is None else FakeHeldTrigger(held)
+    app = app_module.MenuApp(
+        controller, display, recorder, queue, viewer = viewer, trigger = trigger
+    )
+    return app, viewer, recorder, queue, trigger
+
+
+def test_viewer_and_trigger_are_optional_keyword_arguments(app_module, controller, display):
+    app = app_module.MenuApp(controller, display, None, None, None, None)
+    app.start()
+
+    assert display.shown == [["a", "b"]]
+
+
+def test_toggle_viewer_without_viewer_does_nothing(app, display):
+    app.toggle_viewer()
+
+    assert display.shown == []
+
+
+def test_toggle_viewer_enters_and_renders_empty_screen(app_module, controller, display):
+    app, viewer, _, _, _ = make_viewer_app(app_module, controller, display)
+
+    app.toggle_viewer()
+
+    assert viewer.calls == [("toggle",)]
+    assert display.shown == [[]]
+    assert display.selections == [None]
+
+
+def test_toggle_viewer_leaves_and_renders_menu(app_module, controller, display):
+    app, viewer, _, _, _ = make_viewer_app(app_module, controller, display)
+
+    app.toggle_viewer()
+    app.toggle_viewer()
+
+    assert viewer.calls == [("toggle",), ("toggle",)]
+    assert display.shown == [[], ["a", "b"]]
+    assert display.selections == [None, 1]
+
+
+@pytest.mark.parametrize("state", ["video", "photo"])
+def test_enter_is_refused_while_recorder_is_busy(app_module, controller, display, state):
+    app, viewer, _, _, _ = make_viewer_app(app_module, controller, display, state = state)
+
+    app.toggle_viewer()
+
+    assert viewer.calls == []
+    assert not viewer.active
+
+
+def test_enter_is_refused_while_trigger_is_held(app_module, controller, display):
+    app, viewer, _, _, _ = make_viewer_app(app_module, controller, display, held = True)
+
+    app.toggle_viewer()
+
+    assert viewer.calls == []
+    assert [] not in display.shown
+
+
+def test_enter_is_allowed_when_trigger_is_not_held(app_module, controller, display):
+    app, viewer, _, _, _ = make_viewer_app(app_module, controller, display, held = False)
+
+    app.toggle_viewer()
+
+    assert viewer.calls == [("toggle",)]
+
+
+def test_enter_is_allowed_without_trigger(app_module, controller, display):
+    app, viewer, _, _, _ = make_viewer_app(app_module, controller, display, held = None)
+
+    app.toggle_viewer()
+
+    assert viewer.calls == [("toggle",)]
+
+
+def test_enter_is_allowed_with_pending_development(app_module, controller, display):
+    app, viewer, _, _, _ = make_viewer_app(app_module, controller, display, pending = 2)
+
+    app.toggle_viewer()
+
+    assert viewer.calls == [("toggle",)]
+
+
+def test_enter_works_without_recorder(app_module, controller, display):
+    viewer = FakeViewer()
+    app = app_module.MenuApp(controller, display, viewer = viewer)
+
+    app.toggle_viewer()
+
+    assert viewer.calls == [("toggle",)]
+
+
+@pytest.mark.parametrize("state", ["video", "photo"])
+def test_leaving_is_allowed_while_recorder_is_busy(app_module, controller, display, state):
+    app, viewer, _, _, _ = make_viewer_app(
+        app_module, controller, display, state = state, active = True
+    )
+
+    app.toggle_viewer()
+
+    assert viewer.calls == [("toggle",)]
+    assert not viewer.active
+
+
+def test_leaving_is_allowed_while_trigger_is_held(app_module, controller, display):
+    app, viewer, _, _, _ = make_viewer_app(
+        app_module, controller, display, active = True, held = True
+    )
+
+    app.toggle_viewer()
+
+    assert viewer.calls == [("toggle",)]
+
+
+def test_rotate_goes_to_viewer_while_active(app_module, controller, display):
+    app, viewer, _, _, _ = make_viewer_app(app_module, controller, display, active = True)
+
+    app.rotate(3)
+    app.rotate(-1)
+
+    assert viewer.calls == [("rotate", 3), ("rotate", -1)]
+    assert ("rotate", 3) not in controller.calls
+    assert [c for c in controller.calls if c[0] == "rotate"] == []
+
+
+def test_rotate_goes_to_controller_while_inactive(app_module, controller, display):
+    app, viewer, _, _, _ = make_viewer_app(app_module, controller, display)
+
+    app.rotate(2)
+
+    assert ("rotate", 2) in controller.calls
+    assert viewer.calls == []
+
+
+def test_press_does_nothing_while_active(app_module, controller, display):
+    app, viewer, _, _, _ = make_viewer_app(app_module, controller, display, active = True)
+
+    app.press()
+
+    assert ("press",) not in controller.calls
+    assert viewer.calls == []
+
+
+def test_press_reaches_controller_while_inactive(app_module, controller, display):
+    app, _, _, _, _ = make_viewer_app(app_module, controller, display)
+
+    app.press()
+
+    assert ("press",) in controller.calls
+
+
+def test_rotate_while_active_renders_empty_screen(app_module, controller, display):
+    app, _, _, _, _ = make_viewer_app(app_module, controller, display, active = True)
+
+    app.rotate(1)
+
+    assert display.shown == [[]]
+    assert display.selections == [None]
+
+
+def test_press_while_active_renders_empty_screen(app_module, controller, display):
+    app, _, _, _, _ = make_viewer_app(app_module, controller, display, active = True)
+
+    app.press()
+
+    assert display.shown == [[]]
+    assert display.selections == [None]
+
+
+def test_start_while_active_renders_empty_screen(app_module, controller, display):
+    app, _, _, _, _ = make_viewer_app(app_module, controller, display, active = True)
+
+    app.start()
+
+    assert display.shown == [[]]
+    assert display.selections == [None]
+    assert [c for c in controller.calls if c[0] == "view"] == []
+
+
+def test_pending_development_shows_no_status_row_while_active(app_module, controller, display):
+    app, _, _, _, _ = make_viewer_app(
+        app_module, controller, display, pending = 3, active = True
+    )
+
+    app.start()
+
+    assert display.shown == [[]]
+    assert display.selections == [None]
+
+
+def test_refresh_while_active_renders_empty_screen(app_module, controller, display):
+    app, _, _, queue, _ = make_viewer_app(
+        app_module, controller, display, pending = 1, active = True
+    )
+
+    app.refresh()
+
+    assert display.shown == [[]]
+    assert display.selections == [None]
+
+
+def test_tick_while_active_with_pending_renders_empty_screen(app_module, controller, display):
+    app, _, _, _, _ = make_viewer_app(
+        app_module, controller, display, pending = 4, active = True
+    )
+
+    app.tick()
+
+    assert all(lines == [] for lines in display.shown)
+    assert all(selected is None for selected in display.selections)
+
+
+@pytest.mark.parametrize("state", ["video", "photo"])
+def test_tick_while_active_during_recording_renders_empty_screen(
+    app_module, controller, display, state
+):
+    app, _, _, _, _ = make_viewer_app(
+        app_module, controller, display, state = state, active = True
+    )
+
+    app.tick()
+
+    assert all(lines == [] for lines in display.shown)
+    assert all(selected is None for selected in display.selections)
+
+
+def test_listener_refresh_while_active_renders_empty_screen(app_module, controller, display):
+    app, _, recorder, _, _ = make_viewer_app(
+        app_module, controller, display, active = True
+    )
+    recorder.state = "video"
+
+    recorder.listeners[0]()
+
+    assert display.shown == [[]]
+
+
+def test_leaving_with_pending_development_shows_status_row(app_module, controller, display):
+    app, _, _, _, _ = make_viewer_app(
+        app_module, controller, display, pending = 3, active = True
+    )
+
+    app.toggle_viewer()
+
+    assert display.shown == [["DEV 3", "a", "b"]]
+    assert display.selections == [(0, 2)]
+
+
+def test_leaving_during_video_shows_status_row(app_module, controller, display):
+    app, _, recorder, _, _ = make_viewer_app(
+        app_module, controller, display, state = "video", active = True
+    )
+    recorder.seconds = 65
+
+    app.toggle_viewer()
+
+    assert display.shown == [["REC 01:05", "a", "b"]]
+
+
+def test_rotate_after_leaving_goes_to_controller(app_module, controller, display):
+    app, viewer, _, _, _ = make_viewer_app(app_module, controller, display, active = True)
+
+    app.toggle_viewer()
+    app.rotate(1)
+    app.press()
+
+    assert ("rotate", 1) in controller.calls
+    assert ("press",) in controller.calls
+    assert viewer.calls == [("toggle",)]
+
+
+def test_tick_after_leaving_renders_status_again(app_module, controller, display):
+    app, _, _, _, _ = make_viewer_app(
+        app_module, controller, display, pending = 2, active = True
+    )
+
+    app.toggle_viewer()
+    app.tick()
+
+    assert display.shown[-1] == ["DEV 2", "a", "b"]
+
+
+def test_record_state_without_trigger_does_nothing(app_module, controller, display):
+    app = app_module.MenuApp(controller, display, viewer = FakeViewer())
+
+    app.record_state(True)
+    app.record_state(False)
+
+    assert display.shown == []
+
+
+def test_record_state_forwards_to_trigger(app_module, controller, display):
+    app, _, _, _, trigger = make_viewer_app(app_module, controller, display, held = False)
+
+    app.record_state(True)
+    app.record_state(False)
+
+    assert trigger.states == [True, False]
+
+
+def test_record_state_forwards_without_viewer(app_module, controller, display):
+    trigger = FakeHeldTrigger()
+    app = app_module.MenuApp(controller, display, trigger = trigger)
+
+    app.record_state(True)
+    app.record_state(False)
+
+    assert trigger.states == [True, False]
+
+
+def test_record_press_is_dropped_while_viewer_active(app_module, controller, display):
+    app, _, _, _, trigger = make_viewer_app(
+        app_module, controller, display, active = True, held = False
+    )
+
+    app.record_state(True)
+
+    assert trigger.states == []
+
+
+def test_record_release_is_forwarded_while_viewer_active(app_module, controller, display):
+    app, _, _, _, trigger = make_viewer_app(
+        app_module, controller, display, active = True, held = False
+    )
+
+    app.record_state(False)
+
+    assert trigger.states == [False]
+
+
+def test_record_press_is_forwarded_after_leaving(app_module, controller, display):
+    app, _, _, _, trigger = make_viewer_app(
+        app_module, controller, display, active = True, held = False
+    )
+
+    app.toggle_viewer()
+    app.record_state(True)
+
+    assert trigger.states == [True]
+
+
+def test_record_state_does_not_render(app_module, controller, display):
+    app, _, _, _, _ = make_viewer_app(app_module, controller, display, held = False)
+
+    app.record_state(True)
+
+    assert display.shown == []
+
+
+def test_viewer_toggle_error_is_logged_not_raised(app_module, controller, display, caplog):
+    error = RuntimeError("viewer broke")
+    app, _, _, _, _ = make_viewer_app(app_module, controller, display, viewer_error = error)
+
+    with caplog.at_level(logging.ERROR):
+        app.toggle_viewer()
+
+    assert any(r.exc_info and r.exc_info[1] is error for r in caplog.records)
+
+
+def test_app_keeps_working_after_viewer_toggle_error(app_module, controller, display):
+    app, viewer, _, _, _ = make_viewer_app(
+        app_module, controller, display, viewer_error = RuntimeError("viewer broke")
+    )
+
+    app.toggle_viewer()
+    viewer.error = None
+    app.toggle_viewer()
+
+    assert viewer.active
+    assert display.shown[-1] == []
+
+
+def test_viewer_rotate_error_is_logged_not_raised(app_module, controller, display, caplog):
+    error = RuntimeError("viewer broke")
+    app, _, _, _, _ = make_viewer_app(
+        app_module, controller, display, active = True, viewer_error = error
+    )
+
+    with caplog.at_level(logging.ERROR):
+        app.rotate(1)
+
+    assert any(r.exc_info and r.exc_info[1] is error for r in caplog.records)
+    assert display.shown == [[]]
+
+
+def test_viewer_error_does_not_block_lock(app_module, controller, display):
+    app, viewer, _, _, _ = make_viewer_app(
+        app_module, controller, display, viewer_error = RuntimeError("viewer broke")
+    )
+
+    app.toggle_viewer()
+    viewer.error = None
+
+    worker = threading.Thread(target = app.rotate, args = (1,), daemon = True)
+    worker.start()
+    worker.join(2)
+
+    assert not worker.is_alive()
+
+
+def test_toggle_viewer_does_nothing_after_close(app_module, controller, display):
+    app, viewer, _, _, _ = make_viewer_app(app_module, controller, display)
+
+    app.close()
+    app.toggle_viewer()
+
+    assert viewer.calls == []
+    assert display.shown == []
+
+
+def test_record_state_does_nothing_after_close(app_module, controller, display):
+    app, _, _, _, trigger = make_viewer_app(app_module, controller, display, held = False)
+
+    app.close()
+    app.record_state(True)
+    app.record_state(False)
+
+    assert trigger.states == []
+
+
+def test_rotate_to_viewer_does_nothing_after_close(app_module, controller, display):
+    app, viewer, _, _, _ = make_viewer_app(app_module, controller, display, active = True)
+
+    app.close()
+    app.rotate(1)
+
+    assert viewer.calls == []
+
+
+def test_close_is_idempotent_with_viewer(app_module, controller, display):
+    app, _, _, _, _ = make_viewer_app(app_module, controller, display)
+
+    app.close()
+    app.close()
+
+
+def test_real_controls_bind_the_viewer(app_module):
+    from core.hal.bindings import load_controls
+
+    controls = load_controls(CONFIG, app_module.TARGETS)
+
+    assert controls.devices["view_button"] == {
+        "driver": "push_button",
+        "config": {"pin": 6, "debounce_ms": 50},
+    }
+    assert controls.devices["hdmi"] == {
+        "driver": "framebuffer",
+        "config": {"device": "/dev/fb0"},
+    }
+    assert controls.bindings["viewer.toggle"] == {"device": "view_button", "options": {}}
+    assert controls.bindings["viewer.display"] == {"device": "hdmi", "options": {}}
+
+
+VIEW_BUTTON = "button6"
+
+
+class ActionStop:
+    def __init__(self, *actions):
+        self.actions = list(actions)
+
+    def wait(self, timeout = None):
+        if self.actions:
+            self.actions.pop(0)()
+            return False
+        return True
+
+
+@pytest.fixture
+def viewer_file(tmp_path):
+    return write_yaml(tmp_path, controls_data(view = True, hdmi = True))
+
+
+def test_main_builds_viewer_when_both_targets_are_bound(app_module, hw, post_file, viewer_file):
+    app_module.main(stopped(), path = viewer_file, post_path = post_file)
+
+    assert hw.viewer is not None
+    args, kwargs = hw.viewer_args
+    values = [Path(v) for v in (*args, *kwargs.values()) if isinstance(v, (str, Path))]
+    assert Path("/media/RAW/JPEG") in values
+    assert hw.surface in (*args, *kwargs.values())
+
+
+def test_main_passes_framebuffer_config_to_driver(app_module, hw, post_file, viewer_file):
+    app_module.main(stopped(), path = viewer_file, post_path = post_file)
+
+    assert hw.device_kwargs["framebuffer"] == {"device": "/dev/fb0"}
+
+
+def test_main_shows_preview_and_clears_framebuffer_at_start(
+    app_module, hw, post_file, viewer_file
+):
+    app_module.main(stopped(), path = viewer_file, post_path = post_file)
+
+    assert hw.preview_calls[0] is True
+    assert "framebuffer.clear" in hw.log
+
+
+def test_main_clears_framebuffer_before_viewer_can_be_toggled(
+    app_module, hw, post_file, viewer_file
+):
+    seen = []
+
+    def toggle():
+        seen.append(list(hw.log))
+        hw.callbacks[f"trigger{6}"]()
+
+    app_module.main(ActionStop(toggle), path = viewer_file, post_path = post_file)
+
+    assert "framebuffer.clear" in seen[0]
+    assert "camera.show_preview.True" in seen[0]
+
+
+def test_main_wires_view_button_to_toggle(app_module, hw, post_file, viewer_file):
+    app_module.main(ActionStop(lambda: hw.callbacks["trigger6"]()),
+                    path = viewer_file, post_path = post_file)
+
+    assert hw.viewer.active
+    assert hw.log.count("viewer.toggle") == 1
+
+
+def test_main_view_button_does_not_press_menu(app_module, hw, post_file, viewer_file):
+    app_module.main(ActionStop(lambda: hw.callbacks["trigger6"]()),
+                    path = viewer_file, post_path = post_file)
+
+    assert "controller.press" not in hw.log
+    assert "state6" not in hw.callbacks
+
+
+def test_main_menu_button_does_not_toggle_viewer(app_module, hw, post_file, viewer_file):
+    app_module.main(ActionStop(lambda: hw.callbacks["trigger22"]()),
+                    path = viewer_file, post_path = post_file)
+
+    assert "viewer.toggle" not in hw.log
+    assert "controller.press" in hw.log
+
+
+def test_main_encoder_drives_viewer_while_active(app_module, hw, post_file, viewer_file):
+    app_module.main(
+        ActionStop(lambda: hw.callbacks["trigger6"](), lambda: hw.callbacks["delta"](2)),
+        path = viewer_file, post_path = post_file,
+    )
+
+    assert hw.viewer.rotations == [2]
+    assert "controller.rotate" not in hw.log
+
+
+def test_main_oled_is_empty_while_viewer_is_active(app_module, hw, post_file, viewer_file):
+    app_module.main(ActionStop(lambda: hw.callbacks["trigger6"]()),
+                    path = viewer_file, post_path = post_file)
+
+    assert hw.drawn[-1] == []
+    assert hw.selected[-1] is None
+
+
+def test_main_toggle_is_refused_while_recording(app_module, hw, post_file, viewer_file):
+    hw.rec_state = "video"
+
+    app_module.main(ActionStop(lambda: hw.callbacks["trigger6"]()),
+                    path = viewer_file, post_path = post_file)
+
+    assert "viewer.toggle" not in hw.log
+
+
+def test_main_toggle_is_refused_while_record_button_is_held(
+    app_module, hw, post_file, viewer_file
+):
+    app_module.main(
+        ActionStop(lambda: hw.callbacks["state5"](True), lambda: hw.callbacks["trigger6"]()),
+        path = viewer_file, post_path = post_file,
+    )
+
+    assert "viewer.toggle" not in hw.log
+
+
+def test_main_record_button_reaches_trigger_through_app(
+    app_module, hw, post_file, viewer_file
+):
+    app_module.main(
+        ActionStop(lambda: hw.callbacks["state5"](True), lambda: hw.callbacks["state5"](False)),
+        path = viewer_file, post_path = post_file,
+    )
+
+    assert "trigger.on_state.True" in hw.log
+    assert "trigger.on_state.False" in hw.log
+
+
+def test_main_record_press_is_dropped_while_viewer_active(
+    app_module, hw, post_file, viewer_file
+):
+    app_module.main(
+        ActionStop(
+            lambda: hw.callbacks["trigger6"](),
+            lambda: hw.callbacks["state5"](True),
+            lambda: hw.callbacks["state5"](False),
+        ),
+        path = viewer_file, post_path = post_file,
+    )
+
+    assert "trigger.on_state.True" not in hw.log
+    assert "trigger.on_state.False" in hw.log
+
+
+def test_main_closes_viewer_before_client_and_framebuffer(
+    app_module, hw, post_file, viewer_file
+):
+    app_module.main(stopped(), path = viewer_file, post_path = post_file)
+
+    assert hw.log.index("viewer.close") < hw.log.index("client.close")
+    assert hw.log.index("viewer.close") < hw.log.index("framebuffer.close")
+    assert hw.log.index("viewer.close") < hw.log.index("encoder.close")
+
+
+def test_main_closes_viewer_and_framebuffer_when_client_close_fails(
+    app_module, hw, post_file, viewer_file, caplog
+):
+    hw.fail["client.close"] = RuntimeError("redis down")
+
+    with caplog.at_level(logging.ERROR):
+        app_module.main(stopped(), path = viewer_file, post_path = post_file)
+
+    assert "viewer.close" in hw.log
+    assert "framebuffer.close" in hw.log
+
+
+def test_main_without_post_file_builds_no_viewer(app_module, hw, tmp_path, viewer_file):
+    app_module.main(stopped(), path = viewer_file, post_path = str(tmp_path / "missing.yaml"))
+
+    assert hw.viewer is None
+    assert hw.preview_calls == []
+
+
+def test_main_without_display_binding_builds_no_viewer(app_module, hw, post_file, tmp_path):
+    path = write_yaml(tmp_path, controls_data(view = True))
+
+    app_module.main(stopped(), path = path, post_path = post_file)
+
+    assert hw.viewer is None
+    assert hw.preview_calls == []
+    assert "framebuffer.new" not in hw.log
+
+
+def test_main_without_toggle_binding_builds_no_viewer(app_module, hw, post_file, tmp_path):
+    path = write_yaml(tmp_path, controls_data(hdmi = True))
+
+    app_module.main(stopped(), path = path, post_path = post_file)
+
+    assert hw.viewer is None
+    assert hw.preview_calls == []
+
+
+def test_main_without_viewer_wires_record_button_as_before(app_module, hw, post_file, tmp_path):
+    path = write_yaml(tmp_path, controls_data())
+
+    app_module.main(
+        ActionStop(lambda: hw.callbacks["state5"](True)), path = path, post_path = post_file
+    )
+
+    assert "trigger.on_state.True" in hw.log
+    assert "viewer.close" not in hw.log
