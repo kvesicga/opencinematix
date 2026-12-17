@@ -73,7 +73,7 @@ status row and the menu selection are both inverted. The row is redrawn every
 
 See [ADR 0013](../docs/decisions/0013-jpeg-viewer.md). The view button on
 GPIO 6 (pin 31, ground on pin 34) is bound to `viewer.toggle`. The device
-`hdmi` (`/dev/fb0`, console `/dev/tty1`, capability `ImageSurface`) is bound to `viewer.display`.
+`hdmi` (`/dev/fb0`, capability `ImageSurface`) is bound to `viewer.display`.
 Both are optional. The viewer exists only when both are bound and
 `config/post.yaml` exists, because the JPEG folder is `media` plus `output`
 from there.
@@ -86,9 +86,8 @@ from there.
 - Decoding and drawing run on a worker thread. The newest request wins.
 - The photo is scaled to fit the framebuffer and centred on black. With no
   photo the screen shows `NO PHOTOS` in large DejaVu Sans Bold text.
-- The driver switches tty1 to graphics mode while the UI runs, so the login
-  prompt and cursor stay hidden. The UI user must be in the `tty` group.
-  If the console cannot be opened, the viewer works without it.
+- The console unit (`services/opencinematix-console.service`) keeps console
+  text off the HDMI image.
 - The viewer hides the live view with `CameraState.show_preview`, which needs
   the patched cinepi-raw. The OLED is empty and the menu button does nothing.
 - While viewing, `MenuApp.record_state` drops record button presses.

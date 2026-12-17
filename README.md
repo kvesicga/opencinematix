@@ -178,11 +178,13 @@ a press while recording stops it. View button: switches the HDMI display
 between the live view and the JPEG viewer, the encoder moves through the
 photos. Details in [`ui/`](ui/README.md).
 
-The UI user must be in the `tty` group. It lets the framebuffer driver switch
-tty1 to graphics mode. Run this once and log in again:
+Install the console unit once. It keeps console text off the HDMI image, see
+[`services/`](services/README.md):
 
 ```bash
-sudo usermod -aG tty <user>
+sudo cp services/opencinematix-console.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now opencinematix-console.service
 ```
 
 Photo development needs darktable and OpenCV on the Pi:

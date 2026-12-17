@@ -35,6 +35,8 @@ processes, clocks and recorders. They need no darktable and no Redis.
 `test_parameters.py` and `test_menu_controller.py` cover the `preset` and `choice` types,
 `test_app.py` the `DEV n` row and the queue wiring in `main`.
 
+`test_console_mode.py` covers `scripts/console-mode.py` without root.
+
 `test_viewer.py` and `test_framebuffer.py` cover the viewer and the
 framebuffer driver with fake surfaces and temporary files.
 `test_app.py` also covers the viewer wiring and `test_record_trigger.py` the
