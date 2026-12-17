@@ -145,7 +145,28 @@ class TestConfigTxt:
         assert result.startswith(PI_CONFIG)
 
 
+    @pytest.mark.parametrize("text", [
+        BEGIN + "\n[all]\ndtoverlay=old\n",
+        "a=1\n" + BEGIN + "\n",
+        PI_CONFIG + BEGIN + "\n" + BLOCK.splitlines()[1] + "\n",
+    ])
+    def test_begin_without_end_raises(self, sc, text):
+        with pytest.raises(ValueError):
+            sc.config_txt(text)
+
+
 class TestCmdline:
+    @pytest.mark.parametrize("text", [
+        "",
+        "\n",
+        "   \n",
+        "quiet splash loglevel=3\n",
+        "rootfstype=ext4 rootwait\n",
+    ])
+    def test_missing_root_raises(self, sc, text):
+        with pytest.raises(ValueError):
+            sc.cmdline(text)
+
     def test_real_line(self, sc):
         result = sc.cmdline(REAL_CMDLINE)
         tokens = result.split()
@@ -246,6 +267,12 @@ class TestFstab:
         assert result.count("/media/RAW") == 2
         assert result.count(FSTAB_LINE) == 1
 
+    def test_replaces_raw_line_with_trailing_slash(self, sc):
+        old = FSTAB + "UUID=1234-ABCD /media/RAW/ exfat defaults 0 0\n"
+        result = sc.fstab(old, "dev")
+        assert result == FSTAB + FSTAB_LINE
+        assert "1234-ABCD" not in result
+
     def test_comment_lines_untouched(self, sc):
         result = sc.fstab("# LABEL=RAW /media/RAW exfat defaults 0 0\n", "dev")
         assert result.startswith("# LABEL=RAW /media/RAW exfat defaults 0 0\n")
@@ -325,7 +352,104 @@ class TestWriteIfChanged:
         assert path.read_text() == "new\n"
 
 
+    def test_preserves_file_mode(self, sc, tmp_path):
+        path = tmp_path / "f.txt"
+        path.write_text("old\n")
+        path.chmod(0o640)
+        sc.write_if_changed(path, "new\n", now = self.NOW)
+        assert path.read_text() == "new\n"
+        assert path.stat().st_mode & 0o777 == 0o640
+
+    def test_replace_failure_leaves_original_untouched(self, sc, tmp_path, monkeypatch):
+        path = tmp_path / "f.txt"
+        path.write_text("old\n")
+
+        def failing_replace(source, target):
+            raise OSError("replace failed")
+
+        monkeypatch.setattr(os, "replace", failing_replace)
+        with pytest.raises(OSError):
+            sc.write_if_changed(path, "new\n", now = self.NOW)
+        assert path.read_text() == "old\n"
+        leftovers = [p for p in tmp_path.iterdir() if p != path and ".bak-" not in p.name]
+        assert leftovers == []
+
+    def test_replace_failure_on_missing_file_leaves_nothing(self, sc, tmp_path, monkeypatch):
+        path = tmp_path / "new.txt"
+
+        def failing_replace(source, target):
+            raise OSError("replace failed")
+
+        monkeypatch.setattr(os, "replace", failing_replace)
+        with pytest.raises(OSError):
+            sc.write_if_changed(path, "hello\n", now = self.NOW)
+        assert list(tmp_path.iterdir()) == []
+
+    def test_content_is_fsynced(self, sc, tmp_path, monkeypatch):
+        path = tmp_path / "f.txt"
+        path.write_text("old\n")
+        synced = []
+        real_fsync = os.fsync
+        monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(fd), real_fsync(fd))[1])
+        sc.write_if_changed(path, "new\n", now = self.NOW)
+        assert synced
+
+    def test_replaces_via_os_replace_from_same_directory(self, sc, tmp_path, monkeypatch):
+        path = tmp_path / "f.txt"
+        path.write_text("old\n")
+        seen = []
+        real_replace = os.replace
+
+        def recording_replace(source, target):
+            seen.append((Path(source), Path(target)))
+            real_replace(source, target)
+
+        monkeypatch.setattr(os, "replace", recording_replace)
+        sc.write_if_changed(path, "new\n", now = self.NOW)
+        assert len(seen) == 1
+        source, target = seen[0]
+        assert target == path
+        assert source.parent == path.parent
+        assert source != path
+        assert path.read_text() == "new\n"
+
+    def test_no_temp_file_left_after_success(self, sc, tmp_path):
+        path = tmp_path / "f.txt"
+        path.write_text("old\n")
+        backup = sc.write_if_changed(path, "new\n", now = self.NOW)
+        assert sorted(p.name for p in tmp_path.iterdir()) == sorted([path.name, backup.name])
+
+
 class TestMain:
+    def test_cmdline_without_root_is_error(self, sc, tmp_path, capsys):
+        path = tmp_path / "cmdline.txt"
+        path.write_text("quiet splash\n")
+        assert sc.main(["cmdline", str(path)]) == 1
+        captured = capsys.readouterr()
+        assert captured.err != ""
+        assert captured.out == ""
+        assert path.read_text() == "quiet splash\n"
+        assert list(tmp_path.iterdir()) == [path]
+
+    def test_cmdline_empty_file_is_error(self, sc, tmp_path, capsys):
+        path = tmp_path / "cmdline.txt"
+        path.write_text("")
+        assert sc.main(["cmdline", str(path)]) == 1
+        assert capsys.readouterr().err != ""
+        assert path.read_text() == ""
+        assert list(tmp_path.iterdir()) == [path]
+
+    def test_config_txt_unterminated_block_is_error(self, sc, tmp_path, capsys):
+        path = tmp_path / "config.txt"
+        text = PI_CONFIG + BEGIN + "\n[all]\ndtoverlay=old\n"
+        path.write_text(text)
+        assert sc.main(["config-txt", str(path)]) == 1
+        captured = capsys.readouterr()
+        assert captured.err != ""
+        assert captured.out == ""
+        assert path.read_text() == text
+        assert list(tmp_path.iterdir()) == [path]
+
     def test_config_txt_changed(self, sc, tmp_path, capsys):
         path = tmp_path / "config.txt"
         path.write_text(PI_CONFIG)

@@ -33,6 +33,10 @@ if [ "$1" = "-u" ]; then
     printf '%s\\n' "${{FAKE_UID:-1000}}"
     exit 0
 fi
+if [ "$1" = "-un" ]; then
+    printf '%s\\n' "${{FAKE_USER:-camuser}}"
+    exit 0
+fi
 exec {REAL_ID} "$@"
 """
 
@@ -271,6 +275,20 @@ def test_groups_user_defaults_to_environment_user(repo, env, stubs):
     assert sudo_calls(stubs) == ["usermod -aG gpio,i2c,video carol"]
 
 
+def test_groups_user_falls_back_to_id_when_user_unset(repo, env, stubs):
+    result = run_install(repo, env, "groups", drop = ["USER", "INSTALL_USER"])
+    assert result.returncode == 0, result.stderr
+    assert "unbound variable" not in result.stderr
+    assert sudo_calls(stubs) == ["usermod -aG gpio,i2c,video camuser"]
+
+
+def test_media_user_falls_back_to_id_when_user_unset(repo, env, stubs, system):
+    result = run_install(repo, env, "media", drop = ["USER", "INSTALL_USER"])
+    assert result.returncode == 0, result.stderr
+    assert "unbound variable" not in result.stderr
+    assert sudo_calls(stubs)[-1].endswith("--user camuser")
+
+
 def test_boot_configures_config_txt_and_cmdline(repo, env, stubs, system):
     result = run_install(repo, env, "boot")
     assert result.returncode == 0, result.stderr
@@ -328,6 +346,45 @@ def test_console_writes_unit_for_repository_path(repo, env, stubs, system):
     assert f"ExecStart=/usr/bin/python3 {repo}/scripts/console-mode.py graphics" in text
     assert f"ExecStop=/usr/bin/python3 {repo}/scripts/console-mode.py text" in text
     assert "/home/dev/opencinematix" not in text
+
+
+@pytest.fixture
+def special_repo(tmp_path):
+    root = (tmp_path / "a&b|c" / "repo").resolve()
+    (root / "scripts").mkdir(parents=True)
+    (root / "services").mkdir()
+    shutil.copy(REPO / "scripts" / "install.sh", root / "scripts" / "install.sh")
+    shutil.copy(REPO / "scripts" / "console-mode.py", root / "scripts" / "console-mode.py")
+    shutil.copy(REPO / "services" / UNIT, root / "services" / UNIT)
+    return root
+
+
+def test_console_unit_names_repository_path_with_special_characters(special_repo, env, stubs, system):
+    result = run_install(special_repo, env, "console")
+    assert result.returncode == 0, result.stderr
+    text = (system["systemd"] / UNIT).read_text()
+    assert f"ExecStart=/usr/bin/python3 {special_repo}/scripts/console-mode.py graphics" in text
+    assert f"ExecStop=/usr/bin/python3 {special_repo}/scripts/console-mode.py text" in text
+    assert "/home/dev/opencinematix" not in text
+    original = (REPO / "services" / UNIT).read_text()
+    assert text == original.replace("/home/dev/opencinematix", str(special_repo))
+
+
+def test_console_unrenderable_unit_leaves_nothing_behind(repo, env, stubs, system):
+    (repo / "services" / UNIT).unlink()
+    result = run_install(repo, env, "console")
+    assert result.returncode != 0
+    assert list(system["systemd"].iterdir()) == []
+    assert not [line for line in sudo_calls(stubs) if "enable" in line]
+
+
+def test_console_failed_render_keeps_existing_unit(repo, env, stubs, system):
+    existing = system["systemd"] / UNIT
+    existing.write_text("old unit\n")
+    (repo / "services" / UNIT).unlink()
+    result = run_install(repo, env, "console")
+    assert result.returncode != 0
+    assert existing.read_text() == "old unit\n"
 
 
 def test_console_reloads_and_enables_unit_in_order(repo, env, stubs):
