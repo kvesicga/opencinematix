@@ -199,18 +199,18 @@ class TestCmdline:
         assert result == "root=/dev/sda1 " + " ".join(MANAGED) + "\n"
 
     def test_existing_value_replaced_in_place(self, sc):
-        result = sc.cmdline("a=1 nohz_full=1,2 b=2\n")
+        result = sc.cmdline("a=1 nohz_full=1,2 b=2 root=/dev/x\n")
         tokens = result.split()
         assert tokens[:3] == ["a=1", "nohz_full=3", "b=2"]
         assert "nohz_full=1,2" not in tokens
 
     def test_flag_kept_in_place(self, sc):
-        tokens = sc.cmdline("a=1 quiet b=2\n").split()
+        tokens = sc.cmdline("a=1 quiet b=2 root=/dev/x\n").split()
         assert tokens[:3] == ["a=1", "quiet", "b=2"]
         assert tokens.count("quiet") == 1
 
     def test_duplicate_unmanaged_keys_kept(self, sc):
-        text = "snd_bcm2835.enable_hdmi=1 x=1 snd_bcm2835.enable_hdmi=0\n"
+        text = "snd_bcm2835.enable_hdmi=1 x=1 snd_bcm2835.enable_hdmi=0 root=/dev/x\n"
         tokens = sc.cmdline(text).split()
         assert tokens[:3] == [
             "snd_bcm2835.enable_hdmi=1",
@@ -219,7 +219,7 @@ class TestCmdline:
         ]
 
     def test_video_and_fsck_mode_untouched(self, sc):
-        text = "video=DSI-1:800x480 fsck.mode=skip\n"
+        text = "video=DSI-1:800x480 fsck.mode=skip root=/dev/x\n"
         tokens = sc.cmdline(text).split()
         assert tokens[:2] == ["video=DSI-1:800x480", "fsck.mode=skip"]
 
@@ -228,18 +228,18 @@ class TestCmdline:
         assert sc.cmdline(once) == once
 
     def test_single_line_single_newline(self, sc):
-        result = sc.cmdline("a=1 b=2  \n\n")
+        result = sc.cmdline("a=1 b=2 root=/dev/x  \n\n")
         assert result.endswith("\n")
         assert not result.endswith("\n\n")
         assert result.count("\n") == 1
 
     def test_no_trailing_newline_input(self, sc):
-        result = sc.cmdline("a=1")
+        result = sc.cmdline("a=1 root=/dev/x")
         assert result.startswith("a=1 ")
         assert result.endswith("\n")
 
     def test_multiple_whitespace_collapsed(self, sc):
-        result = sc.cmdline("a=1   b=2\t c=3\n")
+        result = sc.cmdline("a=1   b=2\t c=3 root=/dev/x\n")
         assert result.split()[:3] == ["a=1", "b=2", "c=3"]
         assert "  " not in result
 
