@@ -218,6 +218,39 @@ def test_no_photos_screen_is_mostly_black(make):
     assert 0 < lit < image.size[0] * image.size[1] // 2
 
 
+def no_photos_box(size):
+    from ui.viewer import no_photos_image
+
+    image = no_photos_image(size)
+    assert image.mode == "RGB"
+    assert image.size == size
+    return image.convert("L").point(lambda p: 255 if p > 0 else 0).getbbox()
+
+
+def test_no_photos_text_is_large_on_hd_surface():
+    left, top, right, bottom = no_photos_box((1280, 720))
+
+    assert bottom - top >= 50
+
+
+def test_no_photos_text_is_horizontally_centred_on_hd_surface():
+    left, top, right, bottom = no_photos_box((1280, 720))
+
+    assert abs(left - (1280 - right)) <= 4
+
+
+def test_no_photos_text_is_vertically_centred_on_hd_surface():
+    left, top, right, bottom = no_photos_box((1280, 720))
+
+    assert abs(top - (720 - bottom)) <= 6
+
+
+def test_no_photos_text_fits_a_tiny_surface():
+    box = no_photos_box((64, 32))
+
+    assert box is not None
+
+
 def test_enter_while_active_is_noop(make):
     env = make(["a.jpg", "b.jpg"])
     env.viewer.enter()

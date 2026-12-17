@@ -2670,7 +2670,7 @@ def test_real_controls_bind_the_viewer(app_module):
     }
     assert controls.devices["hdmi"] == {
         "driver": "framebuffer",
-        "config": {"device": "/dev/fb0"},
+        "config": {"device": "/dev/fb0", "console": "/dev/tty1"},
     }
     assert controls.bindings["viewer.toggle"] == {"device": "view_button", "options": {}}
     assert controls.bindings["viewer.display"] == {"device": "hdmi", "options": {}}
