@@ -48,14 +48,14 @@ class MenuApp:
             self.render()
 
     def render(self):
+        media = self._media()
+        self.media_shown = media
         if self.viewer is not None and self.viewer.active:
             self.display.show([], None)
             return
 
         state = IDLE if self.recorder is None else self.recorder.state
         pending = self._pending()
-        media = self._media()
-        self.media_shown = media
         if state == IDLE and pending == 0 and media:
             lines, selected = self.controller.view(self.display.capacity)
             self.display.show(lines, selected)
