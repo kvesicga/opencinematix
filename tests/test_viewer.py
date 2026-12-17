@@ -703,3 +703,61 @@ def test_default_loader_survives_garbage_file(tmp_path):
         viewer.close()
     assert surface.images[0].size == SIZE
     assert surface.images[0].getextrema() == ((0, 0), (0, 0), (0, 0))
+
+
+def make_failing_preview_viewer(folder, failures):
+    events = []
+    calls = []
+
+    def preview(visible):
+        calls.append(visible)
+        if failures:
+            failures.pop(0)
+            raise RuntimeError("preview broke")
+
+    viewer = Viewer(PhotoLibrary(folder), FakeSurface(events), preview, Loader())
+    return viewer, calls
+
+
+def test_preview_hide_failure_on_enter_is_logged_and_viewer_stays_active(tmp_path, caplog):
+    (tmp_path / "a.jpg").write_bytes(b"x")
+    viewer, calls = make_failing_preview_viewer(tmp_path, [True])
+    try:
+        with caplog.at_level(logging.ERROR):
+            viewer.enter()
+            assert viewer.wait_idle(TIMEOUT)
+        assert viewer.active is True
+        assert calls == [False]
+        assert [r for r in caplog.records if r.levelno >= logging.ERROR]
+    finally:
+        viewer.close()
+
+
+def test_preview_hide_is_retried_on_next_draw_after_failure(tmp_path):
+    for name in ("a.jpg", "b.jpg"):
+        (tmp_path / name).write_bytes(b"x")
+    viewer, calls = make_failing_preview_viewer(tmp_path, [True])
+    try:
+        viewer.enter()
+        assert viewer.wait_idle(TIMEOUT)
+        viewer.rotate(-1)
+        assert viewer.wait_idle(TIMEOUT)
+        assert calls == [False, False]
+    finally:
+        viewer.close()
+
+
+def test_preview_hide_is_not_repeated_after_success(tmp_path):
+    for name in ("a.jpg", "b.jpg", "c.jpg"):
+        (tmp_path / name).write_bytes(b"x")
+    viewer, calls = make_failing_preview_viewer(tmp_path, [True])
+    try:
+        viewer.enter()
+        assert viewer.wait_idle(TIMEOUT)
+        viewer.rotate(-1)
+        assert viewer.wait_idle(TIMEOUT)
+        viewer.rotate(-1)
+        assert viewer.wait_idle(TIMEOUT)
+        assert calls == [False, False]
+    finally:
+        viewer.close()

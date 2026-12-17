@@ -2916,3 +2916,54 @@ def test_main_without_viewer_routes_record_presses_through_app(
     assert hw.viewer is None
     assert "trigger.on_state.True" in hw.log
     assert hw.callbacks["state5"] == apps[0].record_state
+
+
+def run_with_startup_failure(app_module, hw, post_file, viewer_file, caplog, target, name):
+    module = sys.modules[target[0]]
+    cls = getattr(module, target[1])
+    error = RuntimeError("startup broke")
+
+    def failing(self, *args):
+        hw.log.append(name)
+        raise error
+
+    setattr(cls, target[2], failing)
+    with caplog.at_level(logging.ERROR):
+        app_module.main(
+            ActionStop(
+                lambda: hw.callbacks["trigger22"](),
+                lambda: hw.callbacks["trigger6"](),
+            ),
+            path = viewer_file, post_path = post_file,
+        )
+
+
+@pytest.mark.parametrize(
+    "target, name",
+    [
+        (("control.camera_state", "CameraState", "show_preview"), "startup.preview"),
+        (("core.hal.drivers.framebuffer", "Framebuffer", "clear"), "startup.clear"),
+    ],
+)
+def test_main_startup_preview_or_clear_failure_is_logged_and_ui_still_runs(
+    app_module, hw, post_file, viewer_file, caplog, target, name
+):
+    run_with_startup_failure(app_module, hw, post_file, viewer_file, caplog, target, name)
+
+    assert name in hw.log
+    assert [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert hw.viewer is not None
+    assert hw.log.count("viewer.toggle") == 1
+    assert "viewer.close" in hw.log
+    assert "client.close" in hw.log
+
+
+def test_main_startup_failure_still_builds_viewer_before_loop(
+    app_module, hw, post_file, viewer_file, caplog
+):
+    run_with_startup_failure(
+        app_module, hw, post_file, viewer_file, caplog,
+        ("control.camera_state", "CameraState", "show_preview"), "startup.preview",
+    )
+
+    assert hw.log.index("viewer.new") < hw.log.index("viewer.toggle")
