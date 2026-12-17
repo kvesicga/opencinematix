@@ -28,14 +28,14 @@ The setup currently in use. It is not meant as a constraint.
 | ---------------- | ------------------------------------------------- |
 | Board            | Raspberry Pi 4B Rev 1.4, 8 GB                     |
 | Sensor           | HQ Camera Module (IMX477) on CSI port `cam0`      |
-| Preview          | HDMI, 1920×1080 @ 60 Hz, live sensor image only   |
+| HDMI             | 1920×1080 @ 60 Hz, live view or JPEG viewer       |
 | Display          | Estardyn 1.3" OLED, SH1106, I²C `0x3c`, portrait  |
-| Controls         | EC11 rotary encoder, menu button, record button   |
+| Controls         | EC11 rotary encoder, menu, record and view button |
 | Operating system | Raspberry Pi OS Lite (Bookworm), 64-bit           |
 
-The two displays serve separate purposes. HDMI carries nothing but the live
-preview of the sensor image. The OLED holds the menu: ISO, shutter angle,
-FPS, white balance and sensor mode.
+The two displays serve separate purposes. HDMI shows the live preview of the
+sensor image, or the developed photos in the JPEG viewer. The OLED holds the
+menu: ISO, shutter angle, FPS, white balance and sensor mode.
 
 ### Pins (BCM)
 
@@ -44,6 +44,7 @@ FPS, white balance and sensor mode.
 | Encoder A, B  | 17, 27    | rest state A=0, B=1                    |
 | Menu button   | 22        | PSH switch of the combo board is dead  |
 | Record button | 5         | pin 29, ground on pin 30               |
+| View button   | 6         | pin 31, ground on pin 34               |
 | OLED          | I²C bus 1 | address `0x3c`, `rotate: 1` (portrait) |
 
 The pins are set in [`config/controls.yaml`](config/controls.yaml).
@@ -141,7 +142,10 @@ own README.
 | [`docs/measurements/`](docs/measurements/README.md) | throughput, drop rate, thermal data |
 
 There is no capture layer in this repository. cinepi-raw fills that role and
-is built from source by `scripts/build-cinepi-base.sh`.
+is built from source by `scripts/build-cinepi-base.sh`. The build applies the
+patch in `scripts/patches/cinepi-raw/`, which adds the Redis key
+`preview_visible`: `1` shows the live preview, `0` hides it. The JPEG viewer
+needs it.
 
 ## Status
 
@@ -170,7 +174,9 @@ Kingston DataTraveler 3.0 on USB 3, exFAT, label `RAW`, mounted by UUID in
 `/etc/fstab`.
 
 Record button: short press takes a photo, holding for 1.5 s starts video,
-a press while recording stops it. Details in [`ui/`](ui/README.md).
+a press while recording stops it. View button: switches the HDMI display
+between the live view and the JPEG viewer, the encoder moves through the
+photos. Details in [`ui/`](ui/README.md).
 
 Photo development needs darktable and OpenCV on the Pi:
 

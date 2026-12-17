@@ -12,12 +12,13 @@ encoder: ISO, shutter angle, FPS, white balance, preset, noise filter and sensor
 | `menu.py` | list with a scrolling window |
 | `async_display.py` | draws on its own thread, see [ADR 0004](../docs/decisions/0004-display-render-thread.md) |
 | `record_trigger.py` | button gestures for photo and video |
+| `viewer.py` | JPEG viewer on the HDMI framebuffer |
 
 `is_recording` is not in the menu. The record button is the only way to
 start a take from the device.
 
-The HDMI output is not driven from here. cinepi-raw renders the live preview
-directly to DRM.
+cinepi-raw renders the live preview to HDMI directly through DRM. The UI
+only draws on HDMI in the JPEG viewer, see below.
 
 Talks only through `control/`. If the UI can be deleted and the camera is
 still fully operable through the API and physical controls, the layering is
@@ -67,6 +68,31 @@ for a photo and `DEV <n>` when the recorder is idle and `n` photos are
 waiting or being developed. Video and photo take precedence over `DEV`. The
 status row and the menu selection are both inverted. The row is redrawn every
 250 ms, and at once when `n` changes.
+
+## JPEG viewer
+
+See [ADR 0013](../docs/decisions/0013-jpeg-viewer.md). The view button on
+GPIO 6 (pin 31, ground on pin 34) is bound to `viewer.toggle`. The device
+`hdmi` (`/dev/fb0`, capability `ImageSurface`) is bound to `viewer.display`.
+Both are optional. The viewer exists only when both are bound and
+`config/post.yaml` exists, because the JPEG folder is `media` plus `output`
+from there.
+
+- A press switches between live view and viewer. It is ignored while a take
+  runs or the record button is held.
+- Entering opens the newest photo. The encoder moves through the `*.jpg`
+  files by name, clockwise to newer. It stops at both ends. The folder is
+  listed again on every turn.
+- Decoding and drawing run on a worker thread. The newest request wins.
+- The photo is scaled to fit the framebuffer and centred on black. With no
+  photo the screen shows `NO PHOTOS`.
+- The viewer hides the live view with `CameraState.show_preview`, which needs
+  the patched cinepi-raw. The OLED is empty and the menu button does nothing.
+- While viewing, `MenuApp.record_state` drops record button presses.
+  Releases still reach `RecordTrigger`. `RecordTrigger.held` tells whether
+  the button is down.
+- At start the app shows the preview and clears the framebuffer. At shutdown
+  an open viewer shows the preview again.
 
 ## Preset and noise filter
 

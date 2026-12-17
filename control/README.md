@@ -148,6 +148,14 @@ startup without notifying anyone, and only publishes frame data on
 project, not for cinepi-raw itself. The menu and the camera are kept in step
 by the restorer, see below.
 
+### Preview visibility
+
+`show_preview(visible)` writes `preview_visible` as `1` or `0`. The patched
+cinepi-raw hides or shows its live preview on it, see
+[ADR 0013](../docs/decisions/0013-jpeg-viewer.md). Capture and stats are not
+affected. The key is not a parameter, so it is not in `parameters.yaml`.
+Without the patch the key does nothing.
+
 ### Recording guard
 
 A parameter marked `live: false` cannot be changed while `is_recording` is
