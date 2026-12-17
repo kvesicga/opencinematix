@@ -41,6 +41,7 @@ All buttons and the encoder use the internal pull-ups of the Pi.
 
 `close()` detaches the handlers before releasing a pin. The other order
 raises, because a handler still running touches a closed object.
+`PushButton.close()` can be called more than once.
 
 ## quadrature.py
 

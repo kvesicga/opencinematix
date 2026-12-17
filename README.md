@@ -28,7 +28,7 @@ The setup currently in use. It is not meant as a constraint.
 | ---------------- | ------------------------------------------------- |
 | Board            | Raspberry Pi 4B Rev 1.4, 8 GB                     |
 | Sensor           | HQ Camera Module (IMX477) on CSI port `cam0`      |
-| HDMI             | 1920×1080 @ 60 Hz, live view or JPEG viewer       |
+| HDMI             | mode of the attached display (tested at 1280×720 and 1920×1080), live view or JPEG viewer |
 | Display          | Estardyn 1.3" OLED, SH1106, I²C `0x3c`, portrait  |
 | Controls         | EC11 rotary encoder, menu, record and view button |
 | Operating system | Raspberry Pi OS Lite (Bookworm), 64-bit           |
@@ -157,19 +157,36 @@ with a preset and a noise filter setting chosen in the menu.
 
 Not started: systemd services, hardware design files and measurements.
 
+### Known limitations
+
+Kept on purpose, see [ADR 0014](docs/decisions/0014-cleanup-before-hardware.md).
+
+- Photo timing under heavy CPU load can give 0 or 2 DNGs.
+- `Recorder` holds its lock during Redis writes.
+- The coordinator can drop a job when a photo ends and the next one starts before its listener runs.
+- Shutdown can take up to about 10 s while a develop worker waits for a DNG.
+- Viewer: a record press can slip through in a microsecond window while entering.
+- Viewer: leaving briefly blocks the menu.
+- Viewer: the folder is listed on every turn.
+
 Everything has to be built from source. The prebuilt SDK images are not
 usable on the Pi 4, since the cinepi-sdk officially supports the Pi 5 only.
 
 ## Running the menu
 
-Start cinepi-raw first (see below), then run from the repo root:
+Start cinepi-raw first (see below), then run:
 
 ```bash
 python3 -m ui.app
 ```
 
+The UI can be started from any directory. Its config paths resolve against
+the repo root.
+
 Recordings go to `/media/RAW`. It must be a mounted drive. Otherwise
-cinepi-raw ignores `is_recording` and nothing is written. The setup uses a
+cinepi-raw ignores `is_recording` and nothing is written. The UI checks the
+mount and shows `NO MEDIA` on the OLED while it is missing. Record presses
+are dropped then. The setup uses a
 Kingston DataTraveler 3.0 on USB 3, exFAT, label `RAW`, mounted by UUID in
 `/etc/fstab`.
 
@@ -236,7 +253,8 @@ The `:P` packing suffix is the Pi 4 form. Pi 5 uses `:U`.
 
 `scripts/cinepi-start.sh` starts it with the same options and no timeout.
 It takes the mode from `CAM_MODE`, else from the last mode in Redis, else
-2028:1080:12:P. Width and height follow the mode.
+2028:1080:12:P. Width and height follow the mode. If the Redis key `cg_rb`
+is missing or empty, it sets it to `3.5,1.5` first.
 
 Start and stop recording over Redis:
 
