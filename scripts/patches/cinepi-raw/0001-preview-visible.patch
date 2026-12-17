@@ -1,0 +1,111 @@
+diff --git a/cinepi/cinepi_controller.cpp b/cinepi/cinepi_controller.cpp
+index 41b71c1..2134a09 100755
+--- a/cinepi/cinepi_controller.cpp
++++ b/cinepi/cinepi_controller.cpp
+@@ -6,6 +6,8 @@
+ #include <iomanip>
+ #include <sstream>
+ 
++#include "preview/preview.hpp"
++
+ using namespace std;
+ using namespace std::chrono;
+ 
+@@ -591,6 +593,18 @@ void CinePIController::mainThread(){
+                 system(("amixer -c 1 sset 'Mic' " + *r + " > /dev/null 2>&1").c_str());
+             }
+         }},
++        { "preview_visible", [this](const std::optional<std::string>& r) {
++            if(!r || r->empty()) {
++                return;
++            }
++            try {
++                bool visible = std::stoi(*r) != 0;
++                SetPreviewVisible(visible);
++                console->info("preview {}", visible ? "shown" : "hidden");
++            } catch(...) {
++                console->info("preview_visible: ignoring invalid value '{}'", *r);
++            }
++        }},
+         { CONTROL_KEY_ZOOM, [this](const std::optional<std::string> &r)
+         {
+             if (!r)                // empty publish → ignore
+diff --git a/preview/drm_preview.cpp b/preview/drm_preview.cpp
+index 5af3bc5..eceba3b 100755
+--- a/preview/drm_preview.cpp
++++ b/preview/drm_preview.cpp
+@@ -76,6 +76,7 @@ private:
+ 	unsigned int max_image_width_;
+ 	unsigned int max_image_height_;
+ 	bool first_time_;
++	bool plane_hidden_ = false;
+ 
+ 	std::optional<uint32_t> forced_connector_;
+ 
+@@ -481,6 +482,24 @@ void DrmPreview::makeBuffer(int fd, size_t size, StreamInfo const &info, Buffer
+ 
+ void DrmPreview::Show(int fd, libcamera::Span<uint8_t> span, StreamInfo const &info)
+ {
++	if (!PreviewVisible())
++	{
++		if (!plane_hidden_)
++		{
++			if (drmModeSetPlane(drmfd_, planeId_, crtcId_, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
++				LOG(1, "DrmPreview: failed to disable plane: " << ERRSTR);
++			plane_hidden_ = true;
++			if (last_fd_ >= 0)
++			{
++				done_callback_(last_fd_);
++				last_fd_ = -1;
++			}
++		}
++		done_callback_(fd);
++		return;
++	}
++	plane_hidden_ = false;
++
+ 	Buffer &buffer = buffers_[fd];
+ 	if (buffer.fd == -1)
+ 		makeBuffer(fd, span.size(), info, buffer);
+@@ -516,6 +535,7 @@ void DrmPreview::Reset()
+ 	buffers_.clear();
+ 	last_fd_ = -1;
+ 	first_time_ = true;
++	plane_hidden_ = false;
+ }
+ 
+ // Forward declaration of the real helper that also accepts an
+diff --git a/preview/preview.cpp b/preview/preview.cpp
+index 2e5e25d..a77f30a 100755
+--- a/preview/preview.cpp
++++ b/preview/preview.cpp
+@@ -7,8 +7,15 @@
+ 
+ #include "core/options.hpp"
+ 
++#include <atomic>
++
+ #include "preview.hpp"
+ 
++static std::atomic<bool> g_preview_visible{true};
++
++void SetPreviewVisible(bool visible) { g_preview_visible = visible; }
++bool PreviewVisible() { return g_preview_visible; }
++
+ Preview *make_null_preview(Options const *options);
+ Preview *make_egl_preview(Options const *options);
+ Preview *make_drm_preview(Options const *options);
+diff --git a/preview/preview.hpp b/preview/preview.hpp
+index bb66f11..0ae5819 100755
+--- a/preview/preview.hpp
++++ b/preview/preview.hpp
+@@ -16,6 +16,9 @@
+ 
+ struct Options;
+ 
++void SetPreviewVisible(bool visible);
++bool PreviewVisible();
++
+ class Preview
+ {
+ public:
