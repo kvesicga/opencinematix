@@ -12,6 +12,8 @@ PACKAGES = {
     "python3-yaml", "fonts-dejavu-core", "exfatprogs",
 }
 UNIT = "opencinematix-console.service"
+RULES = "99-opencinematix-media.rules"
+RULE_LINE = 'ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="RAW", ENV{SYSTEMD_WANTS}+="media-RAW.mount"'
 REAL_ID = shutil.which("id")
 REAL_UNAME = shutil.which("uname")
 
@@ -69,6 +71,7 @@ def stubs(tmp_path):
     write_stub(directory, "apt-get", LOGGING_STUB)
     write_stub(directory, "usermod", LOGGING_STUB)
     write_stub(directory, "systemctl", LOGGING_STUB)
+    write_stub(directory, "udevadm", LOGGING_STUB)
     write_stub(directory, "id", ID_STUB)
     write_stub(directory, "uname", UNAME_STUB)
     write_stub(directory, "build-stub", RECORD_STUB)
@@ -86,6 +89,8 @@ def repo(tmp_path):
         shutil.copy(script, root / "scripts" / "install.sh")
     shutil.copy(REPO / "scripts" / "console-mode.py", root / "scripts" / "console-mode.py")
     shutil.copy(REPO / "services" / UNIT, root / "services" / UNIT)
+    if (REPO / "services" / RULES).exists():
+        shutil.copy(REPO / "services" / RULES, root / "services" / RULES)
     return root
 
 
@@ -94,12 +99,14 @@ def system(tmp_path):
     paths = {
         "boot": tmp_path / "boot",
         "systemd": tmp_path / "systemd",
+        "udev": tmp_path / "udev",
         "media": tmp_path / "media" / "RAW",
         "fstab": tmp_path / "fstab",
         "os_release": tmp_path / "os-release",
     }
     paths["boot"].mkdir()
     paths["systemd"].mkdir()
+    paths["udev"].mkdir()
     paths["fstab"].write_text("")
     paths["os_release"].write_text('PRETTY_NAME="Debian"\nVERSION_CODENAME=bookworm\n')
     return paths
@@ -115,6 +122,7 @@ def env(tmp_path, stubs, system):
         "BOOT_DIR": str(system["boot"]),
         "FSTAB": str(system["fstab"]),
         "SYSTEMD_DIR": str(system["systemd"]),
+        "UDEV_DIR": str(system["udev"]),
         "MEDIA_DIR": str(system["media"]),
         "INSTALL_USER": "alice",
         "OS_RELEASE": str(system["os_release"]),
@@ -286,7 +294,9 @@ def test_media_user_falls_back_to_id_when_user_unset(repo, env, stubs, system):
     result = run_install(repo, env, "media", drop = ["USER", "INSTALL_USER"])
     assert result.returncode == 0, result.stderr
     assert "unbound variable" not in result.stderr
-    assert sudo_calls(stubs)[-1].endswith("--user camuser")
+    fstab = [line for line in sudo_calls(stubs) if " fstab " in line]
+    assert len(fstab) == 1
+    assert fstab[0].endswith("--user camuser")
 
 
 def test_boot_configures_config_txt_and_cmdline(repo, env, stubs, system):
@@ -314,6 +324,8 @@ def test_media_creates_mount_point_and_updates_fstab(repo, env, stubs, system):
     assert sudo_calls(stubs) == [
         f"mkdir -p {system['media']}",
         f"python3 {tool} fstab {system['fstab']} --user alice",
+        f"install -m 0644 {repo}/services/{RULES} {system['udev']}/{RULES}",
+        "udevadm control --reload",
     ]
     assert system["media"].is_dir()
 
@@ -321,7 +333,47 @@ def test_media_creates_mount_point_and_updates_fstab(repo, env, stubs, system):
 def test_media_uses_install_user_for_fstab(repo, env, stubs):
     result = run_install(repo, env, "media", extra = {"INSTALL_USER": "bob"})
     assert result.returncode == 0, result.stderr
-    assert sudo_calls(stubs)[-1].endswith("--user bob")
+    fstab = [line for line in sudo_calls(stubs) if " fstab " in line]
+    assert len(fstab) == 1
+    assert fstab[0].endswith("--user bob")
+
+
+def test_media_rule_file_in_repository_has_exactly_one_rule():
+    path = REPO / "services" / RULES
+    assert path.is_file()
+    rules = [
+        line.strip() for line in path.read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    assert rules == [RULE_LINE]
+
+
+def test_media_installs_rule_file_with_repository_content(repo, env, stubs, system):
+    result = run_install(repo, env, "media")
+    assert result.returncode == 0, result.stderr
+    installed = system["udev"] / RULES
+    assert installed.is_file()
+    assert installed.read_text() == (REPO / "services" / RULES).read_text()
+
+
+def test_media_installs_rule_then_reloads_udev_after_fstab(repo, env, stubs, system):
+    result = run_install(repo, env, "media")
+    assert result.returncode == 0, result.stderr
+    sudo = sudo_calls(stubs)
+    mkdir = next(i for i, line in enumerate(sudo) if line.startswith("mkdir"))
+    fstab = next(i for i, line in enumerate(sudo) if " fstab " in line)
+    rule = next(i for i, line in enumerate(sudo) if line.startswith("install") and RULES in line)
+    reload_index = sudo.index("udevadm control --reload")
+    assert mkdir < fstab < rule < reload_index
+
+
+def test_media_twice_leaves_same_single_rule_file(repo, env, stubs, system):
+    run_install(repo, env, "media")
+    first = (system["udev"] / RULES).read_text()
+    result = run_install(repo, env, "media")
+    assert result.returncode == 0, result.stderr
+    assert (system["udev"] / RULES).read_text() == first
+    assert [p.name for p in system["udev"].iterdir()] == [RULES]
 
 
 def test_cinepi_runs_build_script(repo, env, stubs):
