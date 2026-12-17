@@ -99,6 +99,9 @@ The `mode` key must use the colon form, `2028:1520:12:P`. The parser in
 cinepi-raw reads it with `sscanf("%u:%u:%u:%c")`, so any other separator
 throws `Invalid mode` and kills the process.
 
+`camera.get("sensor_mode")` turns the colon form back into the mode key,
+for example `2028x1520x12`. An unknown mode gives `None`.
+
 Writing the keys alone does nothing. The handler for `mode` only updates
 options in memory and never sets `cameraInit_`, so `cam_init` has to follow.
 The preview goes black briefly while the camera restarts.
