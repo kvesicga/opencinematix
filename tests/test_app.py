@@ -3248,6 +3248,22 @@ def test_tick_media_change_while_viewer_active_keeps_screen_empty(
     assert all(lines == [] for lines in display.shown)
 
 
+def test_tick_redraws_once_for_a_media_change_while_viewer_active(
+    app_module, controller, display
+):
+    media = FakeMedia(True)
+    app, *_ = make_media_app(app_module, controller, display, media, active = True)
+    app.start()
+    media.ok = False
+    app.tick()
+    shown = len(display.shown)
+
+    app.tick()
+    app.tick()
+
+    assert len(display.shown) == shown
+
+
 def test_media_error_is_treated_as_media_ok(app_module, controller, display, caplog):
     media = FakeMedia(error = OSError("stale"))
     app, _, _, _, trigger = make_media_app(app_module, controller, display, media)
