@@ -71,11 +71,23 @@ file only if the content changes. Before it writes, it copies the file to
   `LABEL=RAW /media/RAW exfat uid=<user>,gid=<user>,nofail,x-systemd.device-timeout=5 0 0`.
   An existing line for `/media/RAW` is replaced.
 
+### Safety
+
+- Files are written atomically: a temp file in the same folder, fsync, the
+  old mode copied, then a rename over the target. A failed write leaves the
+  original untouched.
+- `cmdline.txt` without a `root=` parameter is refused. So is a
+  `# BEGIN opencinematix` without its `# END`. The file stays as it is and
+  the command fails.
+- The fstab match also covers `/media/RAW/` with a trailing slash.
+
 ### Console unit
 
 The unit file in `services/` names `/home/dev/opencinematix`. The stage
-writes a copy with the real repository path to `/etc/systemd/system/` and
-enables it.
+replaces it with the real repository path in bash, not sed, so characters
+like `&` or `|` in the path stay literal. It writes the result to a temp
+file, installs it to `/etc/systemd/system/` and enables it. If rendering
+fails, nothing is installed. The user defaults to `$USER`, else `id -un`.
 
 ### Not done
 
