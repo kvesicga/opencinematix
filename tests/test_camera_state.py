@@ -395,3 +395,9 @@ def test_show_preview_false_sends_zero_through_the_client():
     CameraState(None, Client()).show_preview(False)
 
     assert calls == [("preview_visible", 0)]
+
+
+def test_mode_is_read_back_as_mode_key(camera):
+    camera.set("sensor_mode", "2028x1520x12")
+
+    assert camera.get("sensor_mode") == "2028x1520x12"

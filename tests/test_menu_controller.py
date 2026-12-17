@@ -530,3 +530,27 @@ def test_edit_choice_uses_its_own_values(tmp_path):
     controller.press()
 
     assert controller.view() == (["SOFT", "HARD"], 1)
+
+
+class ConvertingCamera(FakeCamera):
+    """Returns camera values through the registry conversion like CameraState."""
+
+    def __init__(self, registry, raw):
+        super().__init__()
+        self.registry = registry
+        self.raw = raw
+
+    def get(self, parameter):
+        return self.registry.convert(parameter, self.raw)
+
+
+def test_edit_sensor_mode_starts_on_current_camera_mode(registry):
+    camera = ConvertingCamera(registry, "4056:3040:12:P")
+    controller = MenuController(registry, camera)
+
+    controller.rotate(6)
+    controller.press()
+    lines, selected = controller.view()
+
+    assert lines[selected] == "4056x3040x12"
+    assert selected == lines.index("4056x3040x12")
