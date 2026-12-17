@@ -1,0 +1,12 @@
+[Unit]
+Description=OpenCinematix console graphics mode
+After=getty@tty1.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 /home/dev/opencinematix/scripts/console-mode.py graphics
+ExecStop=/usr/bin/python3 /home/dev/opencinematix/scripts/console-mode.py text
+
+[Install]
+WantedBy=multi-user.target
