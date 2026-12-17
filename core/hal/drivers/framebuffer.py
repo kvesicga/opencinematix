@@ -57,7 +57,7 @@ class Framebuffer(ImageSurface):
         self._write(bytes(self._stride * self._size[1]))
 
     def close(self):
-        return None
+        pass
 
     def _write(self, data):
         with open(self._device, "r+b") as handle:
