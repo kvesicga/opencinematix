@@ -162,6 +162,15 @@ def test_close_detaches_handlers_and_closes_the_button(make_button):
     assert button.p.closed
 
 
+def test_second_close_emits_no_warning(make_button, recwarn):
+    button, _ = make_button()
+    button.close()
+
+    button.close()
+
+    assert [w for w in recwarn if "CallbackSetToNone" in type(w.message).__name__] == []
+
+
 def test_no_events_after_close(make_button):
     button, pin = make_button()
     calls = []
