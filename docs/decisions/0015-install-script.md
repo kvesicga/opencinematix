@@ -32,7 +32,7 @@ Every stage can run again without harm.
 | `packages` | apt: `darktable` (no recommends), `python3-opencv`, `python3-pil`, `python3-numpy`, `python3-yaml`, `fonts-dejavu-core`, `exfatprogs` |
 | `groups` | adds the user to `gpio`, `i2c`, `video` |
 | `boot` | managed block in `config.txt`, kernel parameters in `cmdline.txt` |
-| `media` | fstab line for the stick, mount point `/media/RAW` |
+| `media` | fstab line for the stick, mount point `/media/RAW`, udev rule for hotswap |
 | `cinepi` | runs `build-cinepi-base.sh` (all its stages) |
 | `console` | installs and enables `opencinematix-console.service` for this repository path |
 | `verify` | runs the test suite and prints what still needs a reboot |
@@ -70,6 +70,13 @@ file only if the content changes. Before it writes, it copies the file to
   stick labelled `RAW` works:
   `LABEL=RAW /media/RAW exfat uid=<user>,gid=<user>,nofail,x-systemd.device-timeout=5 0 0`.
   An existing line for `/media/RAW` is replaced.
+
+- **Hotswap.** The fstab line alone mounts the stick only at boot. A udev
+  rule, `services/99-opencinematix-media.rules`, starts `media-RAW.mount`
+  when a block device with the label `RAW` appears. The `media` stage
+  installs it to `/etc/udev/rules.d/` and reloads udev. systemd unmounts the
+  stick when it is pulled. Pulling it during a write can still lose that
+  file.
 
 ### Safety
 
