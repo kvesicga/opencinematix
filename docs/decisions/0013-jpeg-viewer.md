@@ -1,7 +1,8 @@
 # 0013: JPEG viewer on the HDMI display
 
 Status: accepted, 2026-12-17. Amended the same day after the first
-hardware test: console in graphics mode, larger `NO PHOTOS` text.
+hardware test: console in graphics mode through a root unit, larger
+`NO PHOTOS` text.
 
 ## Context
 
@@ -96,12 +97,18 @@ only when both are bound and `config/post.yaml` gives the JPEG folder.
 ### Console
 
 On the first hardware test the login prompt and the console cursor of tty1
-showed in the photo. Both draw into `/dev/fb0`. The framebuffer device takes
-an optional `console`, for example `/dev/tty1`. It opens it and switches it
-to graphics mode with the `KDSETMODE` ioctl, so the kernel stops drawing
-console text. `close()` switches it back to text mode. If the console cannot
-be opened, a warning is logged and the viewer works without it. The UI user
-must be in the `tty` group.
+showed in the photo. Both draw into `/dev/fb0`. In graphics mode, set with
+the `KDSETMODE` ioctl, the kernel stops drawing console text.
+
+A first attempt let the UI set the mode. On the Pi this failed with
+`EPERM`: the kernel allows it only for the controlling tty or with
+`CAP_SYS_TTY_CONFIG`, and the `tty` group is not enough.
+
+The mode stays set after the process that set it exits. So a root oneshot
+unit, `services/opencinematix-console.service`, runs
+`scripts/console-mode.py graphics` at boot and `text` when stopped. It
+starts after `getty@tty1`, because systemd resets the tty to text mode when
+it starts getty. The UI needs no extra rights.
 
 Disabling `getty@tty1` was the other option. It leaves kernel messages on
 the screen.
@@ -121,8 +128,9 @@ The build script discards local changes in the cinepi-raw checkout.
 The photo is shown at the framebuffer resolution, which is the console
 mode of the HDMI display.
 
-While the UI runs, tty1 shows no text on HDMI. A crash of the UI can leave
-it in graphics mode until the next start of the UI or a reboot.
+While the console unit is active, tty1 shows no text on HDMI. To see the
+console again, stop the unit. A local login on tty1 resets it to text mode
+until the unit is restarted.
 
 The live view always uses the 16:9 lores stream (`cinepi-start.sh`). In the
 4:3 sensor modes the photo shows black bars left and right, and the live
