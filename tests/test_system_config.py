@@ -93,6 +93,28 @@ class TestConfigTxt:
         once = sc.config_txt(PI_CONFIG)
         assert sc.config_txt(once) == once
 
+    def test_managed_lines_outside_the_block_are_removed(self, sc):
+        text = (
+            "camera_auto_detect=1\n"
+            "dtoverlay=imx477,cam0\n"
+            "dtparam=i2c_arm=on\n"
+            "dtoverlay=vc4-kms-v3d\n"
+            "[all]\n"
+            "dtoverlay=disable-bt\n"
+        )
+
+        result = sc.config_txt(text)
+
+        before_block = result.split("# BEGIN opencinematix")[0]
+        assert before_block == "camera_auto_detect=1\ndtoverlay=vc4-kms-v3d\n[all]\n\n"
+        for line in BLOCK.splitlines()[2:-1]:
+            assert result.count(line + "\n") == 1
+
+    def test_section_headers_outside_the_block_are_kept(self, sc):
+        text = "[cm4]\notg_mode=1\n[all]\nauto_initramfs=1\n"
+
+        assert sc.config_txt(text).startswith(text)
+
     def test_replaces_existing_block(self, sc):
         old = PI_CONFIG + "\n" + BEGIN + "\n[all]\ndtoverlay=old\n" + END + "\n"
         result = sc.config_txt(old)
