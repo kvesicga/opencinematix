@@ -17,7 +17,7 @@ BOOT_DIR="${BOOT_DIR:-/boot/firmware}"
 FSTAB="${FSTAB:-/etc/fstab}"
 SYSTEMD_DIR="${SYSTEMD_DIR:-/etc/systemd/system}"
 MEDIA_DIR="${MEDIA_DIR:-/media/RAW}"
-INSTALL_USER="${INSTALL_USER:-$USER}"
+INSTALL_USER="${INSTALL_USER:-${USER:-$(id -un)}}"
 OS_RELEASE="${OS_RELEASE:-/etc/os-release}"
 BUILD_SCRIPT="${BUILD_SCRIPT:-$SCRIPT_DIR/build-cinepi-base.sh}"
 PYTEST_CMD="${PYTEST_CMD:-}"
@@ -75,8 +75,14 @@ stage_cinepi() {
 
 stage_console() {
     log "Console service"
-    sed "s|/home/dev/opencinematix|$REPO_ROOT|g" "$REPO_ROOT/services/$CONSOLE_UNIT" \
-        | sudo tee "$SYSTEMD_DIR/$CONSOLE_UNIT" >/dev/null
+    local src="$REPO_ROOT/services/$CONSOLE_UNIT"
+    local content tmp
+    content=$(<"$src") || die "cannot read $src"
+    content="${content//"/home/dev/opencinematix"/"$REPO_ROOT"}"
+    tmp=$(mktemp) || die "cannot create temp file"
+    printf '%s\n' "$content" >"$tmp" || { rm -f "$tmp"; die "cannot render $CONSOLE_UNIT"; }
+    sudo install -m 0644 "$tmp" "$SYSTEMD_DIR/$CONSOLE_UNIT" || { rm -f "$tmp"; die "cannot install $CONSOLE_UNIT"; }
+    rm -f "$tmp"
     sudo systemctl daemon-reload
     sudo systemctl enable --now "$CONSOLE_UNIT"
 }

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 import argparse
+import os
 import shutil
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -51,14 +53,19 @@ def config_txt(text):
     body = "".join(line + "\n" for line in kept)
     if text == "" or text.endswith("\n"):
         body += "\n"
+    if inside:
+        raise ValueError(f"'{BEGIN}' without '{END}'")
     return body + CONFIG_BLOCK
 
 
 def cmdline(text):
     managed = {item.split("=", 1)[0]: item for item in CMDLINE_PARAMS}
+    tokens = text.split()
+    if not any(token.startswith("root=") for token in tokens):
+        raise ValueError("no root= parameter in cmdline")
     result = []
     seen = set()
-    for token in text.split():
+    for token in tokens:
         key = token.split("=", 1)[0]
         if key not in managed:
             result.append(token)
@@ -75,7 +82,7 @@ def fstab(text, user):
     kept = []
     for line in text.splitlines():
         fields = line.split()
-        if fields and not fields[0].startswith("#") and len(fields) > 1 and fields[1] == RAW_MOUNT:
+        if fields and not fields[0].startswith("#") and len(fields) > 1 and fields[1].rstrip("/") == RAW_MOUNT:
             continue
         kept.append(line)
     entry = (
@@ -94,7 +101,19 @@ def write_if_changed(path, content, now = None):
         stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
         backup = path.with_name(f"{path.name}.bak-{stamp}")
         shutil.copy2(path, backup)
-    path.write_text(content)
+    handle, name = tempfile.mkstemp(dir = path.parent, prefix = "." + path.name + ".")
+    temp = Path(name)
+    try:
+        with os.fdopen(handle, "w") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if path.exists():
+            shutil.copymode(path, temp)
+        os.replace(temp, path)
+    except BaseException:
+        temp.unlink(missing_ok = True)
+        raise
     return backup
 
 
@@ -120,12 +139,16 @@ def main(argv):
     except OSError as error:
         print(f"error: {error}", file = sys.stderr)
         return 1
-    if args.command == "config-txt":
-        new = config_txt(text)
-    elif args.command == "cmdline":
-        new = cmdline(text)
-    else:
-        new = fstab(text, args.user)
+    try:
+        if args.command == "config-txt":
+            new = config_txt(text)
+        elif args.command == "cmdline":
+            new = cmdline(text)
+        else:
+            new = fstab(text, args.user)
+    except ValueError as error:
+        print(f"error: {error}", file = sys.stderr)
+        return 1
     try:
         changed = new != text
         backup = write_if_changed(path, new)
