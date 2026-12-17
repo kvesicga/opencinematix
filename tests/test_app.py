@@ -3322,7 +3322,7 @@ def test_main_media_ok_follows_mount_state(app_module, hw, post_file, monkeypatc
 
 
 def test_main_media_ok_checks_settings_media(app_module, hw, post_file, monkeypatch, tmp_path):
-    import post.settings as fake
+    fake = sys.modules["post.settings"]
 
     media = tmp_path / "stick"
     real = fake.load_settings

@@ -151,7 +151,7 @@ def test_load_settings_real_config():
     assert settings.darktable == "darktable-cli"
     assert settings.configdir == Path.home() / ".cache/opencinematix/darktable"
     assert settings.workflow == "display-referred"
-    assert settings.styles == Path("post/styles")
+    assert settings.styles == CONFIG.resolve().parent.parent / "post/styles"
     assert settings.dng_timeout_s == 30
     assert settings.chroma.scale == 4
     assert settings.chroma.radius == 2
@@ -194,10 +194,10 @@ def test_load_settings_expands_configdir(tmp_path, monkeypatch):
     assert settings.configdir == tmp_path / "dt"
 
 
-def test_load_settings_keeps_relative_styles(tmp_path):
-    settings = load_settings(write_yaml(tmp_path, styles="my/styles"))
-    assert settings.styles == Path("my/styles")
-    assert not settings.styles.is_absolute()
+def test_load_settings_resolves_relative_styles_from_the_config_parent(tmp_path):
+    path = write_yaml(tmp_path, styles="my/styles")
+    settings = load_settings(path)
+    assert settings.styles == Path(path).resolve().parent.parent / "my/styles"
 
 
 def test_load_settings_reads_custom_values(tmp_path):
