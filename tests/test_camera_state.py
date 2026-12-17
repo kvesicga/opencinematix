@@ -214,6 +214,26 @@ def test_handle_change_ignores_none_value(watched_camera):
     assert watched_camera.recorder.calls == []
 
 
+def test_handle_change_ignores_unconvertible_mode(watched_camera):
+    watched_camera._handle_change("mode", "999:999:12:P")
+
+    assert watched_camera.recorder.calls == []
+
+
+def test_remote_unknown_mode_is_not_reported(watched_camera, redis_db, channels):
+    redis_db.set("mode", "999:999:12:P")
+    redis_db.publish(channels.controls, "mode")
+
+    assert not watched_camera.recorder.wait(0.5)
+    assert watched_camera.recorder.calls == []
+
+
+def test_handle_change_reports_valid_mode(watched_camera):
+    watched_camera._handle_change("mode", "2028:1520:12:P")
+
+    assert watched_camera.recorder.calls == [("sensor_mode", "2028x1520x12")]
+
+
 def test_change_after_deletion_is_still_reported(watched_camera, redis_db, channels):
     redis_db.delete("iso")
     redis_db.publish(channels.controls, "iso")

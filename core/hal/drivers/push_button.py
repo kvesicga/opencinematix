@@ -29,6 +29,8 @@ class PushButton(DiscreteTrigger, TwoState):
         self.state_callback = callback
 
     def close(self):
+        if self.p.closed:
+            return
         self.p.when_pressed = None
         self.p.when_released = None
         self.p.close()

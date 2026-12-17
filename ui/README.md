@@ -26,7 +26,8 @@ correct.
 
 ## Running
 
-Run `python3 -m ui.app` from the repo root.
+Run `python3 -m ui.app`. The default config paths resolve against the repo
+root, so the working directory does not matter.
 
 Devices and their bindings come from `config/controls.yaml`, including the
 display rotation. The format is in
@@ -59,13 +60,18 @@ A photo is a clip of one frame. The recorder starts it half a frame period
 after a `cp_stats` message and stops it at 1.5 periods. See
 [`control/`](../control/README.md).
 
-Recordings go to `/media/RAW`. It must be a mounted drive. Otherwise
-cinepi-raw ignores `is_recording` and the UI cannot tell.
+Recordings go to `/media/RAW`, or the `media` folder from `config/post.yaml`.
+It must be a mounted drive. Otherwise cinepi-raw ignores `is_recording`.
+The UI checks `os.path.ismount` at start and on every tick. While it is
+not a mount point and no take runs, row 0 shows `NO MEDIA` and record
+presses are dropped. Releases still reach the trigger. The viewer still
+works.
 
 While a take runs, or photos are waiting for development, row 0 is a status
 row and the menu has one row less. It shows `REC MM:SS` for video, `PHOTO`
 for a photo and `DEV <n>` when the recorder is idle and `n` photos are
-waiting or being developed. Video and photo take precedence over `DEV`. The
+waiting or being developed. Video and photo take precedence over `DEV`. `NO MEDIA` shows only while idle
+and replaces `DEV`. The
 status row and the menu selection are both inverted. The row is redrawn every
 250 ms, and at once when `n` changes.
 
@@ -82,7 +88,9 @@ from there.
   runs or the record button is held.
 - Entering opens the newest photo. The encoder moves through the `*.jpg`
   files by name, clockwise to newer. It stops at both ends. The folder is
-  listed again on every turn.
+  listed again on every turn. With no current photo, for example after
+  `NO PHOTOS`, a clockwise turn selects the newest photo and a
+  counterclockwise turn the oldest.
 - Decoding and drawing run on a worker thread. The newest request wins.
 - The photo is scaled to fit the framebuffer and centred on black. With no
   photo the screen shows `NO PHOTOS` in large DejaVu Sans Bold text.

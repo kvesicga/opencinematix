@@ -14,7 +14,7 @@ exists. darktable and `python3-opencv` must be installed, see
 
 | File | Content |
 | ---- | ------- |
-| `settings.py` | `load_settings` reads `config/post.yaml` into `PostSettings` |
+| `settings.py` | `load_settings` reads `config/post.yaml` into `PostSettings`. A relative `styles` path resolves against the repo root |
 | `styles.py` | reads `.dtstyle` files and writes them into darktable's `data.db` |
 | `chroma.py` | guided chroma filter on OpenCV for `noise_filter: on` |
 | `clips.py` | `ClipFinder` finds the clip folder and DNG of a photo by time |
@@ -33,6 +33,8 @@ exists. darktable and `python3-opencv` must be installed, see
 - A worker thread asks the finder for the clip folder whose name time lies
   between one second before the start and one second after the end. The
   earliest folder not handed out yet wins, ordered by time and clip number.
+  Claimed folders that no longer exist, or whose name time is more than one
+  hour before the search window, are dropped from the set at each search.
   The frame number in the name is not used, since cinepi-raw rounds it. The DNG counts as ready when its
   size is above zero and unchanged over two polls 0.2 s apart. After
   `dng_timeout_s` the photo is skipped with a warning.
@@ -69,7 +71,10 @@ Manual use: `python3 -m post.chroma in.jpg out.jpg`.
 Each worker has its own darktable config folder `<configdir>/w<n>`, since
 darktable locks `data.db`. `darktable-cli` reads styles only from `data.db`.
 At startup each worker folder is initialised if needed and all `.dtstyle`
-files of the styles folder are imported.
+files of the styles folder are imported. A folder counts as initialised only
+when it holds the marker file `.ready`, written after a successful darktable
+init. Without it the folder is emptied and the init runs again, so a timed
+out init leaves no half made `data.db`.
 A style of the same name is replaced, so the import can run at every start.
 
 ## styles/

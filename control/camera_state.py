@@ -16,7 +16,12 @@ class CameraState:
         if parameter is None or value is None:
             return
 
-        self.on_change(parameter, self.registry.convert(parameter, value))
+        converted = self.registry.convert(parameter, value)
+
+        if converted is None:
+            return
+
+        self.on_change(parameter, converted)
 
     def set(self, parameter, value):
         if not self.registry.is_valid(parameter, value):

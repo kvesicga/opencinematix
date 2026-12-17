@@ -58,6 +58,10 @@ class ClipFinder:
 
     def _claim(self, low, high):
         with self._lock:
+            self._claimed = {
+                entry for entry in self._claimed
+                if entry.exists() and not self._stale(entry, low)
+            }
             best = None
             try:
                 entries = list(self.media.iterdir())
@@ -75,6 +79,11 @@ class ClipFinder:
                 return None
             self._claimed.add(best[1])
             return best[1]
+
+    @staticmethod
+    def _stale(entry, low):
+        parsed = parse_folder(entry.name)
+        return parsed is not None and parsed[0] < low - 3600
 
     def _dng_size(self, folder):
         try:

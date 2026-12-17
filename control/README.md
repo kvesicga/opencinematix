@@ -140,7 +140,8 @@ menu = CameraState(registry, RedisClient(), on_change = on_change)
 `CameraState` inserts itself between the client and the caller, translating
 the key back to a name and converting the value. Keys that are not in the
 configuration, such as `frameCount`, are dropped. A change whose value is
-`None`, meaning the key was deleted, is ignored too.
+`None`, meaning the key was deleted, is ignored too. So is a value that
+`convert` cannot map, for example an unknown mode string.
 
 Echo suppression still happens in the client, so a client is never told about
 its own writes.

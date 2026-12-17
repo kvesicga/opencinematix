@@ -27,6 +27,7 @@ class PostSettings:
 
 
 def load_settings(path):
+    root = Path(path).resolve().parent.parent
     with open(path) as f:
         data = yaml.safe_load(f)
     workers = int(data["workers"])
@@ -41,7 +42,7 @@ def load_settings(path):
         darktable = str(data["darktable"]),
         configdir = Path(data["configdir"]).expanduser(),
         workflow = str(data["workflow"]),
-        styles = Path(data["styles"]),
+        styles = root / data["styles"],
         dng_timeout_s = float(data["dng_timeout_s"]),
         chroma = ChromaSettings(
             scale = int(chroma.get("scale", 4)),
