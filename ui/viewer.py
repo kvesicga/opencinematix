@@ -116,8 +116,11 @@ class Viewer:
                     self._current = None
                     self._request()
                 return
-            index = bisect.bisect_left(photos, self._current) if self._current else len(photos) - 1
-            target = photos[max(0, min(len(photos) - 1, index + steps))]
+            if self._current:
+                index = bisect.bisect_left(photos, self._current)
+                target = photos[max(0, min(len(photos) - 1, index + steps))]
+            else:
+                target = photos[-1] if steps > 0 else photos[0]
             if target != self._current:
                 self._current = target
                 self._request()

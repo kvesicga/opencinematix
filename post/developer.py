@@ -59,7 +59,10 @@ class Developer:
             logger.warning("could not set nice level: %s", error)
         configdir = self.settings.configdir / f"w{worker}"
         configdir.mkdir(parents = True, exist_ok = True)
-        if not (configdir / "data.db").exists():
+        marker = configdir / ".ready"
+        if not marker.exists():
+            shutil.rmtree(configdir, ignore_errors = True)
+            configdir.mkdir(parents = True, exist_ok = True)
             try:
                 self.run(
                     [self.settings.darktable, "/nonexistent.dng", str(configdir / "init.jpg"),
@@ -71,6 +74,7 @@ class Developer:
             except subprocess.TimeoutExpired:
                 logger.warning("darktable init timed out for worker %s", worker)
                 raise
+            marker.touch()
         self.import_styles(configdir / "data.db", sorted(self.settings.styles.rglob("*.dtstyle")))
         return configdir
 
