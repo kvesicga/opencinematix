@@ -1552,9 +1552,7 @@ def test_main_hold_ms_defaults_to_1500(app_module, hw, tmp_path):
 
 
 def test_main_state_callback_reaches_trigger(app_module, hw):
-    app_module.main(stopped())
-
-    hw.callbacks["state5"](True)
+    app_module.main(ActionStop(lambda: hw.callbacks["state5"](True)))
 
     assert "trigger.on_state.True" in hw.log
 
@@ -1600,9 +1598,9 @@ def test_main_wraps_display_in_async_display(app_module, hw, monkeypatch):
     captured = []
     real = app_module.MenuApp
 
-    def spy(controller, display, recorder = None, queue = None):
+    def spy(controller, display, recorder = None, queue = None, **kwargs):
         captured.append((display, recorder))
-        return real(controller, display, recorder, queue)
+        return real(controller, display, recorder, queue, **kwargs)
 
     monkeypatch.setattr(app_module, "MenuApp", spy)
     app_module.main(stopped())
@@ -1657,9 +1655,10 @@ def test_main_cleanup_order(app_module, hw, monkeypatch):
 
     start = hw.log.index("display.show")
     tail = hw.log[start + 1:]
-    assert tail[:2] == ["app.close", "trigger.close"]
-    assert sorted(tail[2:5]) == sorted(INPUT_CLOSES)
-    assert tail[5:] == ["display.clear", "display.close", "client.close"]
+    viewer_closes = [f"{VIEW_BUTTON}.close", "framebuffer.close"]
+    assert tail[:3] == ["app.close", "trigger.close", "viewer.close"]
+    assert sorted(tail[3:8]) == sorted(INPUT_CLOSES + viewer_closes)
+    assert tail[8:] == ["display.clear", "display.close", "client.close"]
 
 
 def test_main_clears_through_async_display(app_module, hw, monkeypatch):
@@ -2770,9 +2769,19 @@ def test_main_encoder_drives_viewer_while_active(app_module, hw, post_file, view
     assert "controller.rotate" not in hw.log
 
 
+def wait_for_empty_frame(hw):
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        if hw.drawn and hw.drawn[-1] == []:
+            return
+        time.sleep(0.01)
+
+
 def test_main_oled_is_empty_while_viewer_is_active(app_module, hw, post_file, viewer_file):
-    app_module.main(ActionStop(lambda: hw.callbacks["trigger6"]()),
-                    path = viewer_file, post_path = post_file)
+    app_module.main(
+        ActionStop(lambda: hw.callbacks["trigger6"](), lambda: wait_for_empty_frame(hw)),
+        path = viewer_file, post_path = post_file,
+    )
 
     assert hw.drawn[-1] == []
     assert hw.selected[-1] is None
@@ -2883,3 +2892,27 @@ def test_main_without_viewer_wires_record_button_as_before(app_module, hw, post_
 
     assert "trigger.on_state.True" in hw.log
     assert "viewer.close" not in hw.log
+
+
+def test_main_without_viewer_routes_record_presses_through_app(
+    app_module, hw, tmp_path, monkeypatch
+):
+    apps = []
+    real = app_module.MenuApp
+
+    class SpyApp(real):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            apps.append(self)
+
+    monkeypatch.setattr(app_module, "MenuApp", SpyApp)
+    app_module.main(
+        ActionStop(lambda: hw.callbacks["state5"](True)),
+        post_path = str(tmp_path / "missing.yaml"),
+    )
+
+    assert len(apps) == 1
+    assert apps[0].viewer is None
+    assert hw.viewer is None
+    assert "trigger.on_state.True" in hw.log
+    assert hw.callbacks["state5"] == apps[0].record_state
