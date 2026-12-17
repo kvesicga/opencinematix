@@ -23,9 +23,11 @@ driver as keyword arguments. The capability follows from the driver. Extra
 keys in a binding are settings for the target. Devices without a binding are
 checked but not built.
 
-The full file also holds the encoder (GPIO 17, 27), the menu button (GPIO 22)
-and the OLED (`port: 1`, `address: 0x3c`, `rotate: 1`, 90 degree steps
-clockwise). The targets are declared in `ui/app.py`.
+The full file also holds the encoder (GPIO 17, 27), the menu button (GPIO 22),
+the view button (GPIO 6, `viewer.toggle`), the HDMI framebuffer (driver
+`framebuffer`, `device: /dev/fb0`, `viewer.display`) and the OLED
+(`port: 1`, `address: 0x3c`, `rotate: 1`, 90 degree steps clockwise).
+The viewer targets are optional, see [`ui/`](../ui/README.md). The targets are declared in `ui/app.py`.
 
 Other files:
 

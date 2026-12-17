@@ -68,12 +68,30 @@ class ParameterRegistry:
             return value in definition["values"]
 
 
+    def _mode_key(self, value):
+        if value in self.modes:
+            return value
+
+        fields = str(value).split(":")
+        if len(fields) != 4:
+            return None
+
+        try:
+            width, height, bit_depth = (int(field) for field in fields[:3])
+        except ValueError:
+            return None
+
+        for key, mode in self.modes.items():
+            if (mode["width"], mode["height"], mode["bit_depth"]) == (width, height, bit_depth):
+                return key
+        return None
+
     def convert(self, parameter, value):
         definition = self.parameters[parameter]
         
         if definition["type"] == "mode":
-            return value
-        
+            return self._mode_key(value)
+
         if definition["type"] == "preset":
             return str(value)
 

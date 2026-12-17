@@ -9,6 +9,12 @@ pinned revisions in [`scripts/versions.env`](../scripts/versions.env).
 ./scripts/build-cinepi-base.sh libcamera  # a single stage
 ```
 
+The `cinepi-raw` stage resets the checkout to the pinned revision, so local
+changes there are discarded. It then applies the patches in
+[`scripts/patches/cinepi-raw/`](../scripts/patches/cinepi-raw) in name order.
+`0001-preview-visible.patch` adds the Redis key `preview_visible` for the JPEG
+viewer, see [ADR 0013](decisions/0013-jpeg-viewer.md).
+
 Stages are idempotent. `FORCE_WIPE=1` discards Meson build dirs, `JOBS=n`
 overrides parallelism.
 

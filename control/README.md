@@ -99,6 +99,9 @@ The `mode` key must use the colon form, `2028:1520:12:P`. The parser in
 cinepi-raw reads it with `sscanf("%u:%u:%u:%c")`, so any other separator
 throws `Invalid mode` and kills the process.
 
+`camera.get("sensor_mode")` turns the colon form back into the mode key,
+for example `2028x1520x12`. An unknown mode gives `None`.
+
 Writing the keys alone does nothing. The handler for `mode` only updates
 options in memory and never sets `cameraInit_`, so `cam_init` has to follow.
 The preview goes black briefly while the camera restarts.
@@ -147,6 +150,14 @@ startup without notifying anyone, and only publishes frame data on
 `cp_stats`. This callback therefore only fires for other clients of this
 project, not for cinepi-raw itself. The menu and the camera are kept in step
 by the restorer, see below.
+
+### Preview visibility
+
+`show_preview(visible)` writes `preview_visible` as `1` or `0`. The patched
+cinepi-raw hides or shows its live preview on it, see
+[ADR 0013](../docs/decisions/0013-jpeg-viewer.md). Capture and stats are not
+affected. The key is not a parameter, so it is not in `parameters.yaml`.
+Without the patch the key does nothing.
 
 ### Recording guard
 

@@ -304,3 +304,74 @@ def test_trigger_stays_usable_after_error_in_timer():
     trigger.on_state(True)
     trigger.on_state(False)
     assert recorder.calls == ["take_photo"]
+
+
+def test_held_is_false_initially():
+    trigger, _ = make()
+    assert trigger.held is False
+
+
+def test_held_is_true_between_press_and_release():
+    trigger, _ = make()
+    trigger.on_state(True)
+    assert trigger.held is True
+    trigger.on_state(False)
+    assert trigger.held is False
+
+
+def test_held_stays_true_after_long_press_fires():
+    trigger, _ = make()
+    trigger.on_state(True)
+    FakeTimer.created[0].fire()
+    assert trigger.held is True
+    trigger.on_state(False)
+    assert trigger.held is False
+
+
+def test_held_is_true_while_video_press_is_down():
+    trigger, recorder = make(state = "video")
+    trigger.on_state(True)
+    assert trigger.held is True
+    trigger.on_state(False)
+    assert trigger.held is False
+
+
+def test_held_is_true_while_photo_press_is_down():
+    trigger, _ = make(state = "photo")
+    trigger.on_state(True)
+    assert trigger.held is True
+    trigger.on_state(False)
+    assert trigger.held is False
+
+
+def test_held_stays_true_on_repeated_press():
+    trigger, _ = make()
+    trigger.on_state(True)
+    trigger.on_state(True)
+    assert trigger.held is True
+
+
+def test_held_ignores_release_without_press():
+    trigger, _ = make()
+    trigger.on_state(False)
+    assert trigger.held is False
+
+
+def test_held_is_false_after_close():
+    trigger, _ = make()
+    trigger.on_state(True)
+    trigger.close()
+    assert trigger.held is False
+
+
+def test_held_stays_false_for_press_after_close():
+    trigger, _ = make()
+    trigger.close()
+    trigger.on_state(True)
+    assert trigger.held is False
+
+
+def test_held_is_read_only():
+    trigger, _ = make()
+    with pytest.raises(AttributeError):
+        trigger.held = True

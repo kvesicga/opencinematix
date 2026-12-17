@@ -15,6 +15,7 @@ A new device that fits an existing contract needs no new contract.
 | `AbsolutePosition` | normalized 0..1 | potentiometer |
 | `Indicator` | boolean output | tally LED |
 | `TextSurface` | renders lines of text | OLED display |
+| `ImageSurface` | shows a picture, has a `size` | HDMI framebuffer |
 
 **Drivers** implement one or more capabilities for a device family. A driver
 knows a bus (GPIO, I2C, SPI, USB HID) and nothing about cameras, parameters
@@ -32,10 +33,11 @@ forces changes elsewhere, the abstraction is wrong.
 | Driver | Capability | Wiring |
 | ------ | ---------- | ------ |
 | `rotary_encoder.py` | `RelativeDelta` | EC11 on GPIO 17 and 27 |
-| `push_button.py` | `DiscreteTrigger`, `TwoState` | menu button on GPIO 22, record button on GPIO 5 |
+| `push_button.py` | `DiscreteTrigger`, `TwoState` | menu button on GPIO 22, record button on GPIO 5, view button on GPIO 6 |
 | `oled_display.py` | `TextSurface` | SH1106 over I2C, bus 1, address `0x3c`, `rotate` 1 |
+| `framebuffer.py` | `ImageSurface` | `/dev/fb0`, size and pixel format from sysfs, 16 and 32 bit. |
 
-All inputs use the internal pull-ups of the Pi.
+All buttons and the encoder use the internal pull-ups of the Pi.
 
 `close()` detaches the handlers before releasing a pin. The other order
 raises, because a handler still running touches a closed object.

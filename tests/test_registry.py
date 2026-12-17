@@ -11,6 +11,7 @@ EXPECTED = {
     "rotary_encoder": ("core.hal.drivers.rotary_encoder", "RotaryEncoder", {"RelativeDelta"}),
     "push_button": ("core.hal.drivers.push_button", "PushButton", {"DiscreteTrigger", "TwoState"}),
     "oled_display": ("core.hal.drivers.oled_display", "OledDisplay", {"TextSurface"}),
+    "framebuffer": ("core.hal.drivers.framebuffer", "Framebuffer", {"ImageSurface"}),
 }
 
 

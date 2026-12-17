@@ -406,3 +406,31 @@ def test_choice_type_uses_its_own_values(tmp_path):
     assert not custom.is_valid("tone", "fast")
     assert not custom.is_valid("tone", None)
     assert custom.convert("tone", "soft") == "soft"
+
+
+@pytest.mark.parametrize("raw, key", [
+    ("4056:3040:12:P", "4056x3040x12"),
+    ("2028:1080:10:P", "2028x1080x10"),
+    ("2028:1520:12:U", "2028x1520x12"),
+    ("1332:990:12:P", "1332x990x12"),
+])
+def test_convert_sensor_mode_maps_redis_value_to_mode_key(registry, raw, key):
+    assert registry.convert("sensor_mode", raw) == key
+
+
+@pytest.mark.parametrize("key", ["4056x3040x12", "2028x1080x10"])
+def test_convert_sensor_mode_keeps_mode_key(registry, key):
+    assert registry.convert("sensor_mode", key) == key
+
+
+@pytest.mark.parametrize("raw", [
+    "999:999:12:P",
+    "4056:3040:10:P",
+    "garbage",
+    "",
+    "4056:3040:12",
+    "a:b:c:P",
+    "999x999x12",
+])
+def test_convert_sensor_mode_returns_none_for_unknown_or_malformed(registry, raw):
+    assert registry.convert("sensor_mode", raw) is None

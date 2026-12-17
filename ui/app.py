@@ -12,6 +12,8 @@ TARGETS = {
     "menu.press": ("DiscreteTrigger", True),
     "menu.display": ("TextSurface", True),
     "recording.trigger": ("TwoState", False),
+    "viewer.toggle": ("DiscreteTrigger", False),
+    "viewer.display": ("ImageSurface", False),
 }
 
 DEFAULT_HOLD_MS = 1500
@@ -19,11 +21,13 @@ TICK_SECONDS = 0.25
 
 
 class MenuApp:
-    def __init__(self, controller, display, recorder = None, queue = None):
+    def __init__(self, controller, display, recorder = None, queue = None, viewer = None, trigger = None):
         self.controller = controller
         self.display = display
         self.recorder = recorder
         self.queue = queue
+        self.viewer = viewer
+        self.trigger = trigger
         self.lock = threading.Lock()
         self.closed = False
         if recorder is not None:
@@ -36,6 +40,10 @@ class MenuApp:
             self.render()
 
     def render(self):
+        if self.viewer is not None and self.viewer.active:
+            self.display.show([], None)
+            return
+
         state = IDLE if self.recorder is None else self.recorder.state
         pending = self._pending()
         if state == IDLE and pending == 0:
@@ -55,10 +63,31 @@ class MenuApp:
         self.display.show([status, *lines], marked)
 
     def rotate(self, steps):
-        self._apply(self.controller.rotate, steps)
+        if self.viewer is not None and self.viewer.active:
+            self._apply(self.viewer.rotate, steps)
+        else:
+            self._apply(self.controller.rotate, steps)
 
     def press(self):
-        self._apply(self.controller.press)
+        if self.viewer is not None and self.viewer.active:
+            self._apply(lambda: None)
+        else:
+            self._apply(self.controller.press)
+
+    def toggle_viewer(self):
+        if self.viewer is None:
+            return
+        self._apply(self._toggle_viewer)
+
+    def record_state(self, pressed):
+        if self.trigger is None:
+            return
+        with self.lock:
+            if self.closed:
+                return
+            if pressed and self.viewer is not None and self.viewer.active:
+                return
+        self.trigger.on_state(pressed)
 
     def refresh(self):
         with self.lock:
@@ -74,6 +103,13 @@ class MenuApp:
     def close(self):
         with self.lock:
             self.closed = True
+
+    def _toggle_viewer(self):
+        if not self.viewer.active:
+            state = IDLE if self.recorder is None else self.recorder.state
+            if state != IDLE or (self.trigger is not None and self.trigger.held):
+                return
+        self.viewer.toggle()
 
     def _pending(self):
         return 0 if self.queue is None else self.queue.pending()
@@ -99,7 +135,7 @@ def guarded(step, name):
     try:
         step()
     except Exception:
-        logger.exception("cleanup failed: %s", name)
+        logger.exception("%s failed", name)
 
 
 def fan_out(*handlers):
@@ -160,6 +196,7 @@ def main(stop = None, path = "config/controls.yaml", post_path = "config/post.ya
 
     try:
         queue = None
+        jpeg_folder = None
         if os.path.exists(post_path):
             from post.clips import ClipFinder
             from post.coordinator import Coordinator
@@ -177,6 +214,7 @@ def main(stop = None, path = "config/controls.yaml", post_path = "config/post.ya
             queue = DevelopQueue(finder, developer, workers = settings.workers)
             stages["queue"].append(("queue.close", queue.close))
             queue.start()
+            jpeg_folder = settings.media / settings.output
             Coordinator(recorder, queue, camera, parameters)
 
         trigger = None
@@ -197,13 +235,33 @@ def main(stop = None, path = "config/controls.yaml", post_path = "config/post.ya
         button = device("menu.press")
         rec_button = device("recording.trigger") if trigger is not None else None
 
-        app = MenuApp(controller, display, recorder, queue)
+        viewer = None
+        if (
+            jpeg_folder is not None
+            and "viewer.toggle" in bindings
+            and "viewer.display" in bindings
+        ):
+            from ui.viewer import Viewer
+
+            surface = device("viewer.display")
+            view_button = device("viewer.toggle")
+            guarded(lambda: camera.show_preview(True), "startup.preview")
+            guarded(surface.clear, "startup.clear")
+            viewer = Viewer(jpeg_folder, surface, camera.show_preview)
+
+        app = MenuApp(
+            controller, display, recorder, queue, viewer = viewer, trigger = trigger
+        )
+        if viewer is not None:
+            stages["trigger"].append(("viewer.close", viewer.close))
         stages["app"].append(("app.close", app.close))
 
         encoder.on_delta(app.rotate)
         button.on_trigger(app.press)
         if trigger is not None:
-            rec_button.on_state(trigger.on_state)
+            rec_button.on_state(app.record_state)
+        if viewer is not None:
+            view_button.on_trigger(app.toggle_viewer)
         app.start()
 
         previous = {}

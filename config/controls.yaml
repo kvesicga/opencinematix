@@ -1,6 +1,7 @@
 # Physical controls. BCM pin numbers.
 # oled rotate: 90 degree clockwise steps.
 # rec_button is GPIO 5 (pin 29), ground on pin 30.
+# view_button is GPIO 6 (pin 31), ground on pin 34.
 devices:
   - id: menu_encoder
     driver: rotary_encoder
@@ -11,6 +12,12 @@ devices:
   - id: rec_button
     driver: push_button
     config: {pin: 5, debounce_ms: 50}
+  - id: view_button
+    driver: push_button
+    config: {pin: 6, debounce_ms: 50}
+  - id: hdmi
+    driver: framebuffer
+    config: {device: /dev/fb0}
   - id: oled
     driver: oled_display
     config: {port: 1, address: 0x3c, rotate: 1}
@@ -20,3 +27,5 @@ bindings:
   - {from: menu_button, to: menu.press}
   - {from: oled, to: menu.display}
   - {from: rec_button, to: recording.trigger, hold_ms: 1500}
+  - {from: view_button, to: viewer.toggle}
+  - {from: hdmi, to: viewer.display}

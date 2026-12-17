@@ -173,7 +173,16 @@ stage_mjpeg_streamer() {
 stage_cinepi_raw() {
     log "cinepi-raw"
     local dir="$SRC_DIR/cinepi-raw"
+    if [[ -d "$dir/.git" ]]; then
+        git -C "$dir" reset --hard --quiet
+    fi
     checkout "$CINEPI_RAW_REPO" "$CINEPI_RAW_REF" "$dir"
+    local patch
+    for patch in "$SCRIPT_DIR"/patches/cinepi-raw/*.patch; do
+        [[ -e "$patch" ]] || continue
+        printf '    patch: %s\n' "$(basename "$patch")"
+        git -C "$dir" apply "$patch"
+    done
 
     export PKG_CONFIG_PATH="$SRC_DIR/cpp-mjpeg-streamer/build:${PKG_CONFIG_PATH:-}"
     meson_setup "$dir/build" "$dir" --buildtype=release
