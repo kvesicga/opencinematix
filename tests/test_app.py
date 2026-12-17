@@ -1967,7 +1967,7 @@ def test_main_builds_and_starts_queue_when_post_file_exists(app_module, hw, post
 def test_main_default_post_path_is_the_real_config(app_module, hw):
     app_module.main(stopped())
 
-    assert hw.settings_path == "config/post.yaml"
+    assert Path(hw.settings_path) == app_module.ROOT / "config" / "post.yaml"
     assert hw.queue is not None
 
 
@@ -2048,7 +2048,8 @@ def test_main_checks_the_media_path_for_mount(app_module, hw, post_file, monkeyp
     monkeypatch.setattr(os.path, "ismount", ismount)
     app_module.main(stopped(), post_path = post_file)
 
-    assert seen == [Path("/media/RAW")]
+    assert seen
+    assert set(seen) == {Path("/media/RAW")}
 
 
 def test_main_skips_clear_partial_when_media_is_not_mounted(app_module, hw, post_file):
@@ -2967,3 +2968,513 @@ def test_main_startup_failure_still_builds_viewer_before_loop(
     )
 
     assert hw.log.index("viewer.new") < hw.log.index("viewer.toggle")
+
+
+class FakeMedia:
+    def __init__(self, ok = True, error = None):
+        self.ok = ok
+        self.error = error
+        self.calls = 0
+
+    def __call__(self):
+        self.calls += 1
+        if self.error:
+            raise self.error
+        return self.ok
+
+
+def make_media_app(
+    app_module, controller, display, media, state = "idle", pending = 0,
+    active = False, held = None,
+):
+    viewer = FakeViewer(active)
+    recorder = FakeRecorder(state)
+    queue = FakeQueue(pending)
+    trigger = FakeHeldTrigger(False)
+    app = app_module.MenuApp(
+        controller, display, recorder, queue, viewer = viewer, trigger = trigger,
+        media_ok = media,
+    )
+    return app, viewer, recorder, queue, trigger
+
+
+def test_media_ok_none_keeps_plain_menu(app_module, controller, display):
+    app = app_module.MenuApp(controller, display, media_ok = None)
+    app.start()
+
+    assert display.shown == [["a", "b"]]
+
+
+def test_no_media_renders_status_row_above_menu(app_module, controller, display):
+    app, *_ = make_media_app(app_module, controller, display, FakeMedia(False))
+    app.start()
+
+    assert controller.calls == [("view", 4)]
+    assert display.shown == [["NO MEDIA", "a", "b"]]
+    assert display.selections == [(0, 2)]
+
+
+def test_no_media_without_selection(app_module, display):
+    controller = FakeController(selected = None)
+    app, *_ = make_media_app(app_module, controller, display, FakeMedia(False))
+    app.start()
+
+    assert display.shown == [["NO MEDIA", "a", "b"]]
+    assert display.selections == [(0,)]
+
+
+def test_no_media_with_selection_zero(app_module, display):
+    controller = FakeController(selected = 0)
+    app, *_ = make_media_app(app_module, controller, display, FakeMedia(False))
+    app.start()
+
+    assert display.selections == [(0, 1)]
+
+
+def test_media_present_renders_plain_menu(app_module, controller, display):
+    app, *_ = make_media_app(app_module, controller, display, FakeMedia(True))
+    app.start()
+
+    assert controller.calls == [("view", 5)]
+    assert display.shown == [["a", "b"]]
+
+
+def test_no_media_wins_over_pending_development(app_module, controller, display):
+    app, *_ = make_media_app(
+        app_module, controller, display, FakeMedia(False), pending = 3
+    )
+    app.start()
+
+    assert display.shown == [["NO MEDIA", "a", "b"]]
+
+
+def test_no_media_without_recorder(app_module, controller, display):
+    app = app_module.MenuApp(controller, display, media_ok = FakeMedia(False))
+    app.start()
+
+    assert display.shown == [["NO MEDIA", "a", "b"]]
+
+
+@pytest.mark.parametrize("state, text", [("video", "REC 00:05"), ("photo", "PHOTO")])
+def test_busy_recorder_keeps_its_status_row_without_media(
+    app_module, controller, display, state, text
+):
+    app, *_ = make_media_app(
+        app_module, controller, display, FakeMedia(False), state = state
+    )
+    app.recorder.seconds = 5
+    app.start()
+
+    assert display.shown == [[text, "a", "b"]]
+
+
+def test_no_media_row_is_not_shown_while_viewer_active(app_module, controller, display):
+    app, *_ = make_media_app(
+        app_module, controller, display, FakeMedia(False), active = True
+    )
+    app.start()
+
+    assert display.shown == [[]]
+    assert display.selections == [None]
+
+
+def test_no_media_row_returns_after_leaving_viewer(app_module, controller, display):
+    app, viewer, *_ = make_media_app(
+        app_module, controller, display, FakeMedia(False), active = True
+    )
+    app.start()
+    app.toggle_viewer()
+
+    assert display.shown[-1] == ["NO MEDIA", "a", "b"]
+
+
+def test_rotate_without_media_uses_reduced_capacity(app_module, controller, display):
+    app, *_ = make_media_app(app_module, controller, display, FakeMedia(False))
+    app.rotate(1)
+
+    assert controller.calls == [("rotate", 1), ("view", 4)]
+
+
+def test_record_press_is_dropped_without_media(app_module, controller, display):
+    app, _, _, _, trigger = make_media_app(
+        app_module, controller, display, FakeMedia(False)
+    )
+    app.record_state(True)
+
+    assert trigger.states == []
+
+
+def test_record_release_is_forwarded_without_media(app_module, controller, display):
+    app, _, _, _, trigger = make_media_app(
+        app_module, controller, display, FakeMedia(False)
+    )
+    app.record_state(False)
+
+    assert trigger.states == [False]
+
+
+def test_record_press_is_forwarded_with_media(app_module, controller, display):
+    app, _, _, _, trigger = make_media_app(
+        app_module, controller, display, FakeMedia(True)
+    )
+    app.record_state(True)
+    app.record_state(False)
+
+    assert trigger.states == [True, False]
+
+
+def test_record_press_is_forwarded_when_media_returns(app_module, controller, display):
+    media = FakeMedia(False)
+    app, _, _, _, trigger = make_media_app(app_module, controller, display, media)
+    app.record_state(True)
+    media.ok = True
+    app.record_state(True)
+
+    assert trigger.states == [True]
+
+
+def test_record_press_is_forwarded_during_video_without_media(
+    app_module, controller, display
+):
+    app, _, _, _, trigger = make_media_app(
+        app_module, controller, display, FakeMedia(False), state = "video"
+    )
+    app.record_state(True)
+
+    assert trigger.states == [True]
+
+
+def test_record_press_is_still_dropped_while_viewer_active_with_media(
+    app_module, controller, display
+):
+    app, _, _, _, trigger = make_media_app(
+        app_module, controller, display, FakeMedia(True), active = True
+    )
+    app.record_state(True)
+
+    assert trigger.states == []
+
+
+def test_record_state_without_media_does_not_render(app_module, controller, display):
+    app, *_ = make_media_app(app_module, controller, display, FakeMedia(False))
+    app.record_state(True)
+
+    assert display.shown == []
+
+
+def test_tick_renders_when_media_disappears(app_module, controller, display):
+    media = FakeMedia(True)
+    app, *_ = make_media_app(app_module, controller, display, media)
+    app.start()
+    media.ok = False
+    app.tick()
+
+    assert display.shown == [["a", "b"], ["NO MEDIA", "a", "b"]]
+
+
+def test_tick_renders_when_media_returns(app_module, controller, display):
+    media = FakeMedia(False)
+    app, *_ = make_media_app(app_module, controller, display, media)
+    app.start()
+    media.ok = True
+    app.tick()
+
+    assert display.shown == [["NO MEDIA", "a", "b"], ["a", "b"]]
+
+
+def test_tick_does_not_render_when_media_is_unchanged(app_module, controller, display):
+    media = FakeMedia(False)
+    app, *_ = make_media_app(app_module, controller, display, media)
+    app.start()
+    app.tick()
+    app.tick()
+
+    assert len(display.shown) == 1
+
+
+def test_tick_does_not_render_when_media_stays_present(app_module, controller, display):
+    app, *_ = make_media_app(app_module, controller, display, FakeMedia(True))
+    app.start()
+    app.tick()
+    app.tick()
+
+    assert len(display.shown) == 1
+
+
+def test_tick_renders_once_per_media_change(app_module, controller, display):
+    media = FakeMedia(True)
+    app, *_ = make_media_app(app_module, controller, display, media)
+    app.start()
+    media.ok = False
+    app.tick()
+    app.tick()
+    media.ok = True
+    app.tick()
+    app.tick()
+
+    assert len(display.shown) == 3
+
+
+def test_tick_checks_media_each_time(app_module, controller, display):
+    media = FakeMedia(True)
+    app, *_ = make_media_app(app_module, controller, display, media)
+    app.start()
+    before = media.calls
+    app.tick()
+
+    assert media.calls > before
+
+
+def test_tick_media_change_does_nothing_after_close(app_module, controller, display):
+    media = FakeMedia(True)
+    app, *_ = make_media_app(app_module, controller, display, media)
+    app.start()
+    app.close()
+    media.ok = False
+    app.tick()
+
+    assert len(display.shown) == 1
+
+
+def test_tick_media_change_while_viewer_active_keeps_screen_empty(
+    app_module, controller, display
+):
+    media = FakeMedia(True)
+    app, *_ = make_media_app(app_module, controller, display, media, active = True)
+    app.start()
+    media.ok = False
+    app.tick()
+
+    assert all(lines == [] for lines in display.shown)
+
+
+def test_media_error_is_treated_as_media_ok(app_module, controller, display, caplog):
+    media = FakeMedia(error = OSError("stale"))
+    app, _, _, _, trigger = make_media_app(app_module, controller, display, media)
+
+    with caplog.at_level(logging.ERROR):
+        app.start()
+        app.tick()
+        app.record_state(True)
+
+    assert display.shown == [["a", "b"]]
+    assert trigger.states == [True]
+    assert error_records(caplog)
+
+
+def test_media_error_is_logged_with_the_exception(app_module, controller, display, caplog):
+    error = OSError("stale")
+    app, *_ = make_media_app(app_module, controller, display, FakeMedia(error = error))
+
+    with caplog.at_level(logging.ERROR):
+        app.start()
+
+    assert any(r.exc_info and r.exc_info[1] is error for r in error_records(caplog))
+
+
+def test_media_error_in_tick_does_not_raise(app_module, controller, display):
+    media = FakeMedia(True)
+    app, *_ = make_media_app(app_module, controller, display, media)
+    app.start()
+    media.error = RuntimeError("boom")
+    app.tick()
+    app.rotate(1)
+
+
+def test_media_error_does_not_block_lock(app_module, controller, display):
+    app, *_ = make_media_app(
+        app_module, controller, display, FakeMedia(error = RuntimeError("boom"))
+    )
+    app.start()
+    app.rotate(1)
+
+    assert ("rotate", 1) in controller.calls
+
+
+def spy_menu_app(app_module, monkeypatch):
+    real = app_module.MenuApp
+    created = []
+
+    class SpyApp(real):
+        def __init__(self, *args, **kwargs):
+            created.append(kwargs)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(app_module, "MenuApp", SpyApp)
+    return created
+
+
+def test_main_passes_media_ok_to_menu_app(app_module, hw, post_file, monkeypatch):
+    created = spy_menu_app(app_module, monkeypatch)
+    app_module.main(stopped(), post_path = post_file)
+
+    assert callable(created[0]["media_ok"])
+
+
+def test_main_media_ok_follows_mount_state(app_module, hw, post_file, monkeypatch):
+    created = spy_menu_app(app_module, monkeypatch)
+    app_module.main(stopped(), post_path = post_file)
+
+    hw.mounted = True
+    assert created[0]["media_ok"]() is True
+    hw.mounted = False
+    assert created[0]["media_ok"]() is False
+
+
+def test_main_media_ok_checks_settings_media(app_module, hw, post_file, monkeypatch, tmp_path):
+    import post.settings as fake
+
+    media = tmp_path / "stick"
+    real = fake.load_settings
+
+    def load_settings(path):
+        settings = real(path)
+        settings.media = media
+        return settings
+
+    monkeypatch.setattr(fake, "load_settings", load_settings)
+    created = spy_menu_app(app_module, monkeypatch)
+    app_module.main(stopped(), post_path = post_file)
+
+    seen = []
+    monkeypatch.setattr("ui.app.os.path.ismount", lambda path: seen.append(Path(path)) or True)
+    created[0]["media_ok"]()
+
+    assert seen == [media]
+
+
+def test_main_media_ok_checks_default_folder_without_post_file(
+    app_module, hw, tmp_path, monkeypatch
+):
+    created = spy_menu_app(app_module, monkeypatch)
+    app_module.main(stopped(), post_path = str(tmp_path / "missing.yaml"))
+
+    seen = []
+    monkeypatch.setattr("ui.app.os.path.ismount", lambda path: seen.append(Path(path)) or True)
+    created[0]["media_ok"]()
+
+    assert seen == [Path("/media/RAW")]
+
+
+def test_main_shows_no_media_when_not_mounted(app_module, hw, post_file):
+    hw.mounted = False
+    app_module.main(stop_on_show(hw), post_path = post_file)
+
+    assert hw.drawn == [["NO MEDIA", "x0"]]
+    assert hw.selected == [(0, 1)]
+
+
+def test_main_shows_no_media_without_post_file(app_module, hw, tmp_path):
+    hw.mounted = False
+    app_module.main(stop_on_show(hw), post_path = str(tmp_path / "missing.yaml"))
+
+    assert hw.drawn == [["NO MEDIA", "x0"]]
+
+
+def test_main_shows_plain_menu_when_mounted(app_module, hw, post_file):
+    app_module.main(stop_on_show(hw), post_path = post_file)
+
+    assert hw.drawn == [["x0"]]
+
+
+def test_main_record_press_is_dropped_without_media(app_module, hw, post_file):
+    hw.mounted = False
+    app_module.main(
+        ActionStop(lambda: hw.callbacks["state5"](True), lambda: hw.callbacks["state5"](False)),
+        post_path = post_file,
+    )
+
+    assert "trigger.on_state.True" not in hw.log
+    assert "trigger.on_state.False" in hw.log
+
+
+def test_main_tick_redraws_when_media_returns(app_module, hw, post_file):
+    hw.mounted = False
+    app_module.main(
+        ActionStop(lambda: setattr(hw, "mounted", True), lambda: None),
+        post_path = post_file,
+    )
+
+    assert hw.views == [4, 5]
+
+
+def test_main_tick_redraws_when_media_disappears(app_module, hw, post_file):
+    app_module.main(
+        ActionStop(lambda: setattr(hw, "mounted", False), lambda: None),
+        post_path = post_file,
+    )
+
+    assert hw.views == [5, 4]
+
+
+def test_main_tick_does_not_redraw_while_media_is_unchanged(app_module, hw, post_file):
+    hw.mounted = False
+    app_module.main(CountingStop(3), post_path = post_file)
+
+    assert hw.views == [4]
+
+
+def test_root_is_the_repository_root(app_module):
+    assert isinstance(app_module.ROOT, Path)
+    assert app_module.ROOT.is_absolute()
+    assert app_module.ROOT == Path(app_module.__file__).resolve().parent.parent
+    assert (app_module.ROOT / "config" / "controls.yaml").is_file()
+
+
+def spy_paths(monkeypatch):
+    import core.hal.bindings as bindings
+
+    seen = {}
+    real = bindings.load_controls
+
+    def load_controls(path, targets):
+        seen["controls"] = path
+        return real(path, targets)
+
+    monkeypatch.setattr(bindings, "load_controls", load_controls)
+    registry = sys.modules["core.parameters"]
+    original = registry.ParameterRegistry
+
+    class SpyRegistry(original):
+        def __init__(self, path, *args, **kwargs):
+            seen["parameters"] = path
+            super().__init__(path, *args, **kwargs)
+
+    monkeypatch.setattr(registry, "ParameterRegistry", SpyRegistry)
+    return seen
+
+
+def test_main_default_paths_resolve_under_root_from_another_cwd(
+    app_module, hw, tmp_path, monkeypatch
+):
+    seen = spy_paths(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    app_module.main(stopped())
+
+    root = app_module.ROOT
+    assert Path(seen["controls"]) == root / "config" / "controls.yaml"
+    assert Path(seen["parameters"]) == root / "config" / "parameters.yaml"
+    assert Path(hw.settings_path) == root / "config" / "post.yaml"
+    for path in (seen["controls"], seen["parameters"], hw.settings_path):
+        assert Path(path).is_absolute()
+
+
+def test_main_default_post_file_is_found_from_another_cwd(
+    app_module, hw, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    app_module.main(stopped())
+
+    assert hw.queue is not None
+    assert "queue.start" in hw.post_log
+
+
+def test_main_explicit_paths_are_used_as_given(app_module, hw, tmp_path, monkeypatch):
+    seen = spy_paths(monkeypatch)
+    controls = write_yaml(tmp_path, controls_data())
+    post = tmp_path / "other.yaml"
+    post.write_text("media: /media/RAW\n")
+    app_module.main(stopped(), path = controls, post_path = str(post))
+
+    assert Path(seen["controls"]) == Path(controls)
+    assert Path(hw.settings_path) == post
