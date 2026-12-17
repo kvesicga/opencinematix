@@ -18,6 +18,9 @@ DRIVERS = {
     "oled_display": Entry(
         "core.hal.drivers.oled_display", "OledDisplay", frozenset({"TextSurface"})
     ),
+    "framebuffer": Entry(
+        "core.hal.drivers.framebuffer", "Framebuffer", frozenset({"ImageSurface"})
+    ),
 }
 
 

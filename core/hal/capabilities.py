@@ -38,3 +38,20 @@ class TwoState(ABC):
     @abstractmethod
     def on_state(self, callback):
         ...
+
+
+class ImageSurface(ABC):
+    """Shows a picture. A framebuffer."""
+
+    @property
+    @abstractmethod
+    def size(self):
+        ...
+
+    @abstractmethod
+    def show(self, image):
+        ...
+
+    @abstractmethod
+    def clear(self):
+        ...
