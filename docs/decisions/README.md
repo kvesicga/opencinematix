@@ -22,15 +22,15 @@ rather than an edit.
 | [0011](0011-photo-development.md) | Develop photos to JPEG with darktable in a background queue |
 | [0012](0012-presets-and-noise.md) | Presets instead of looks, and chroma noise reduction |
 | [0013](0013-jpeg-viewer.md) | JPEG viewer on the HDMI display |
+| [0014](0014-cleanup-before-hardware.md) | Cleanup before the hardware phase |
 
 Open decisions carried over from the project plan:
 
 | Id | Question |
 | -- | -------- |
-| D-06 | Reference sensor for the first working configuration |
-| D-07 | Back-pressure policy when the writer cannot keep up |
+| D-07 | Back-pressure policy when the writer cannot keep up. Moved to the hardware phase, see [0014](0014-cleanup-before-hardware.md) |
 
-Resolved: D-08 in [0001-config-format.md](0001-config-format.md), D-02 in
+Resolved: D-06 in [0014](0014-cleanup-before-hardware.md) (IMX477 on `cam0`), D-08 in [0001-config-format.md](0001-config-format.md), D-02 in
 [0006-controls-schema.md](0006-controls-schema.md).
 
 Known gaps in `config/parameters.yaml`:
