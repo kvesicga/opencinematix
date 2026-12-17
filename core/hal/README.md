@@ -35,7 +35,7 @@ forces changes elsewhere, the abstraction is wrong.
 | `rotary_encoder.py` | `RelativeDelta` | EC11 on GPIO 17 and 27 |
 | `push_button.py` | `DiscreteTrigger`, `TwoState` | menu button on GPIO 22, record button on GPIO 5, view button on GPIO 6 |
 | `oled_display.py` | `TextSurface` | SH1106 over I2C, bus 1, address `0x3c`, `rotate` 1 |
-| `framebuffer.py` | `ImageSurface` | `/dev/fb0`, size and pixel format from sysfs, 16 and 32 bit |
+| `framebuffer.py` | `ImageSurface` | `/dev/fb0`, size and pixel format from sysfs, 16 and 32 bit. Optional `console` (for example `/dev/tty1`) is set to graphics mode (`KDSETMODE`) until `close()`, so no console text draws over the picture. Needs the `tty` group. If it cannot be opened, a warning is logged |
 
 All buttons and the encoder use the internal pull-ups of the Pi.
 

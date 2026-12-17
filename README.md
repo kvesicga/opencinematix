@@ -178,6 +178,13 @@ a press while recording stops it. View button: switches the HDMI display
 between the live view and the JPEG viewer, the encoder moves through the
 photos. Details in [`ui/`](ui/README.md).
 
+The UI user must be in the `tty` group. It lets the framebuffer driver switch
+tty1 to graphics mode. Run this once and log in again:
+
+```bash
+sudo usermod -aG tty <user>
+```
+
 Photo development needs darktable and OpenCV on the Pi:
 
 ```bash
