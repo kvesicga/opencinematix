@@ -1,6 +1,7 @@
 # 0013: JPEG viewer on the HDMI display
 
-Status: accepted, 2026-12-17.
+Status: accepted, 2026-12-17. Amended the same day after the first
+hardware test: console in graphics mode, larger `NO PHOTOS` text.
 
 ## Context
 
@@ -77,7 +78,9 @@ only when both are bound and `config/post.yaml` gives the JPEG folder.
   supported.
 - Decoding and drawing run on a worker thread. The newest request wins,
   so fast turning skips photos.
-- With no photo, the screen is black with the text `NO PHOTOS`.
+- With no photo, the screen is black with the text `NO PHOTOS`, about a
+  tenth of the screen height, in DejaVu Sans Bold. Without that font the
+  PIL default font is used.
 - Entering draws the photo first, then hides the preview. Leaving shows
   the preview first, then clears the framebuffer to black.
 
@@ -89,6 +92,19 @@ only when both are bound and `config/post.yaml` gives the JPEG folder.
   reach `RecordTrigger`.
 - The viewer cannot be entered while a take runs or while the record
   button is held.
+
+### Console
+
+On the first hardware test the login prompt and the console cursor of tty1
+showed in the photo. Both draw into `/dev/fb0`. The framebuffer device takes
+an optional `console`, for example `/dev/tty1`. It opens it and switches it
+to graphics mode with the `KDSETMODE` ioctl, so the kernel stops drawing
+console text. `close()` switches it back to text mode. If the console cannot
+be opened, a warning is logged and the viewer works without it. The UI user
+must be in the `tty` group.
+
+Disabling `getty@tty1` was the other option. It leaves kernel messages on
+the screen.
 
 ### Start and stop
 
@@ -105,4 +121,9 @@ The build script discards local changes in the cinepi-raw checkout.
 The photo is shown at the framebuffer resolution, which is the console
 mode of the HDMI display.
 
-The console text on `/dev/fb0` is overwritten while viewing.
+While the UI runs, tty1 shows no text on HDMI. A crash of the UI can leave
+it in graphics mode until the next start of the UI or a reboot.
+
+The live view always uses the 16:9 lores stream (`cinepi-start.sh`). In the
+4:3 sensor modes the photo shows black bars left and right, and the live
+view does not match the photo's framing. The user chose to keep it so.
