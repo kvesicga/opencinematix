@@ -356,6 +356,7 @@ def test_setup_skips_init_when_db_exists(developer, settings, run):
     configdir = settings.configdir / "w0"
     configdir.mkdir(parents=True)
     (configdir / "data.db").write_bytes(b"")
+    (configdir / ".ready").write_text("")
     developer.setup(0)
     assert run.calls == []
 
@@ -364,6 +365,7 @@ def test_setup_initialises_each_missing_worker(developer, settings, run):
     developer.setup(0)
     (settings.configdir / "w1").mkdir(parents=True)
     (settings.configdir / "w1" / "data.db").write_bytes(b"")
+    (settings.configdir / "w1" / ".ready").write_text("")
     developer.setup(1)
     developer.setup(2)
     assert len(run.calls) == 2
@@ -388,6 +390,7 @@ def test_setup_imports_even_when_db_exists(developer, settings, importer):
     configdir = settings.configdir / "w0"
     configdir.mkdir(parents=True)
     (configdir / "data.db").write_bytes(b"")
+    (configdir / ".ready").write_text("")
     developer.setup(0)
     assert len(importer.calls) == 1
 
@@ -402,6 +405,64 @@ def test_setup_imports_after_init(settings, popen, styles_dir):
 
     Developer(settings, popen=popen, run=run, import_styles=importer).setup(0)
     assert order == ["init", "import"]
+
+
+def test_setup_writes_ready_marker_after_init(developer, settings):
+    configdir = developer.setup(0)
+    assert (configdir / ".ready").is_file()
+
+
+def test_setup_ready_marker_written_only_after_init_ran(settings, popen, importer):
+    seen = []
+    configdir = settings.configdir / "w0"
+    run = FakeRun(on_call=lambda: seen.append((configdir / ".ready").exists()))
+    Developer(settings, popen=popen, run=run, import_styles=importer).setup(0)
+    assert seen == [False]
+
+
+def test_setup_db_without_marker_is_wiped_and_initialised(developer, settings, run):
+    configdir = settings.configdir / "w0"
+    configdir.mkdir(parents=True)
+    (configdir / "data.db").write_bytes(b"old")
+    (configdir / "stale.txt").write_text("x")
+    (configdir / "sub").mkdir()
+    (configdir / "sub" / "deep.txt").write_text("x")
+    developer.setup(0)
+    assert len(run.calls) == 1
+    assert not (configdir / "data.db").exists()
+    assert not (configdir / "stale.txt").exists()
+    assert not (configdir / "sub").exists()
+    assert (configdir / ".ready").is_file()
+
+
+def test_setup_wipe_happens_before_init(settings, popen, importer):
+    configdir = settings.configdir / "w0"
+    configdir.mkdir(parents=True)
+    (configdir / "data.db").write_bytes(b"old")
+    seen = []
+    run = FakeRun(on_call=lambda: seen.append((configdir / "data.db").exists()))
+    Developer(settings, popen=popen, run=run, import_styles=importer).setup(0)
+    assert seen == [False]
+
+
+def test_setup_with_marker_keeps_folder_contents(developer, settings, run):
+    configdir = settings.configdir / "w0"
+    configdir.mkdir(parents=True)
+    (configdir / ".ready").write_text("")
+    (configdir / "data.db").write_bytes(b"keep")
+    developer.setup(0)
+    assert run.calls == []
+    assert (configdir / "data.db").read_bytes() == b"keep"
+
+
+def test_setup_init_timeout_leaves_no_marker(settings, popen, importer):
+    def run(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs.get("timeout", 60))
+
+    developer = Developer(settings, popen=popen, run=run, import_styles=importer)
+    with pytest.raises(subprocess.TimeoutExpired):
+        developer.setup(0)
+    assert not (settings.configdir / "w0" / ".ready").exists()
 
 
 def test_setup_with_no_styles(settings, popen, run, importer, tmp_path):

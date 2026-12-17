@@ -25,6 +25,9 @@ last="${@: -1}"
 if [ "$last" = "mode" ]; then
     printf '%s\\n' "${FAKE_REDIS_MODE:-}"
 fi
+if [ "$last" = "cg_rb" ] && [ "$1" != "set" ] && [ "$1" != "publish" ]; then
+    printf '%s\\n' "${FAKE_REDIS_CG_RB:-}"
+fi
 exit 0
 """
 
@@ -186,4 +189,40 @@ def test_other_options_are_unchanged(stubs):
     assert option(argv, "--lores-width") == "1280"
     assert option(argv, "--lores-height") == "720"
     assert option(argv, "-p") == "0,30,1920,1020"
+    assert option(argv, "-t") == "0"
+
+
+def redis_calls(stubs):
+    path = stubs / "redis-args"
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def test_empty_cg_rb_is_seeded_and_published(stubs):
+    run_script(stubs, env = {"FAKE_REDIS_CG_RB": ""})
+    calls = redis_calls(stubs)
+    assert "set cg_rb 3.5,1.5" in calls
+    assert "publish cp_controls cg_rb" in calls
+    assert calls.index("set cg_rb 3.5,1.5") < calls.index("publish cp_controls cg_rb")
+
+
+def test_cg_rb_seed_does_not_change_mode(stubs):
+    argv = run_script(stubs, env = {"FAKE_REDIS_CG_RB": "", "FAKE_REDIS_MODE": "2028:1520:12:P"})
+    assert option(argv, "--mode") == "2028:1520:12:P"
+
+
+def test_existing_cg_rb_is_kept(stubs):
+    run_script(stubs, env = {"FAKE_REDIS_CG_RB": "2.0,1.1"})
+    calls = redis_calls(stubs)
+    assert "get cg_rb" in " ".join(calls).replace("--raw ", "")
+    assert not [c for c in calls if c.startswith("set ") or c.startswith("publish ")]
+
+
+def test_cg_rb_is_seeded_even_with_environment_mode(stubs):
+    run_script(stubs, env = {"FAKE_REDIS_CG_RB": "", "CAM_MODE": "4056:3040:12:P"})
+    assert "set cg_rb 3.5,1.5" in redis_calls(stubs)
+
+
+def test_failing_redis_cli_still_starts_cinepi(stubs):
+    argv = run_script(stubs, env = {"FAKE_REDIS_FAIL": "1"})
+    assert option(argv, "--cam-port") == "cam0"
     assert option(argv, "-t") == "0"

@@ -451,6 +451,28 @@ def test_photos_appear_after_no_photos_screen(make):
     assert env.shown()[-1] == "a.jpg"
 
 
+def test_clockwise_turn_after_no_photos_selects_newest(make):
+    env = make()
+    env.viewer.enter()
+    assert env.idle()
+    env.add("a.jpg", "b.jpg", "c.jpg")
+    env.viewer.rotate(1)
+    assert env.idle()
+    assert env.viewer.current == env.folder / "c.jpg"
+    assert env.shown()[-1] == "c.jpg"
+
+
+def test_counterclockwise_turn_after_no_photos_selects_oldest(make):
+    env = make()
+    env.viewer.enter()
+    assert env.idle()
+    env.add("a.jpg", "b.jpg", "c.jpg")
+    env.viewer.rotate(-1)
+    assert env.idle()
+    assert env.viewer.current == env.folder / "a.jpg"
+    assert env.shown()[-1] == "a.jpg"
+
+
 def test_latest_request_wins(make):
     env = make(["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"], block_first = True)
     env.viewer.enter()

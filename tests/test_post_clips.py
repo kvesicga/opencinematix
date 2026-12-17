@@ -1,3 +1,4 @@
+import shutil
 import threading
 import time
 
@@ -207,6 +208,54 @@ def test_claimed_folder_is_not_returned_again(media, world):
     f = finder(media, world, timeout = 2)
     assert f.find(BASE, BASE + 0.5) is not None
     assert f.find(BASE, BASE + 0.5) is None
+
+
+def test_claimed_folder_removed_from_disk_is_dropped(media, world):
+    clip = make_clip(media, 0)
+    f = finder(media, world, timeout = 2)
+    assert f.find(BASE, BASE + 0.5) is not None
+    assert clip in f._claimed
+    shutil.rmtree(clip)
+    assert f.find(BASE + 10, BASE + 10.5) is None
+    assert f._claimed == set()
+
+
+def test_claimed_existing_recent_folder_is_kept(media, world):
+    clip = make_clip(media, 0)
+    f = finder(media, world, timeout = 2)
+    assert f.find(BASE, BASE + 0.5) is not None
+    assert f.find(BASE + 10, BASE + 10.5) is None
+    assert f._claimed == {clip}
+
+
+def test_claimed_folder_older_than_one_hour_is_dropped(media, world):
+    clip = make_clip(media, 0)
+    f = finder(media, world, timeout = 2)
+    assert f.find(BASE, BASE + 0.5) is not None
+    assert f.find(BASE + 4000, BASE + 4000.5) is None
+    assert clip.exists()
+    assert f._claimed == set()
+
+
+def test_claimed_folder_within_one_hour_is_kept(media, world):
+    clip = make_clip(media, 0)
+    f = finder(media, world, timeout = 2)
+    assert f.find(BASE, BASE + 0.5) is not None
+    assert f.find(BASE + 3000, BASE + 3000.5) is None
+    assert f._claimed == {clip}
+
+
+def test_old_and_missing_claims_dropped_while_recent_stays(media, world):
+    old = make_clip(media, 0)
+    f = finder(media, world, timeout = 2)
+    assert f.find(BASE, BASE + 0.5) is not None
+    gone = make_clip(media, 5000)
+    assert f.find(BASE + 5000, BASE + 5000.5) is not None
+    shutil.rmtree(gone)
+    recent = make_clip(media, 5010)
+    assert f.find(BASE + 5010, BASE + 5010.5) is not None
+    assert f._claimed == {recent}
+    assert old.exists()
 
 
 def test_new_finder_does_not_share_claims(media, world):
