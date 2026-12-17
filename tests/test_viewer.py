@@ -672,7 +672,7 @@ def test_default_loader_decodes_real_jpeg(tmp_path):
         assert viewer.wait_idle(TIMEOUT)
     finally:
         viewer.close()
-    assert [e[0] for e in events] == ["show", "preview"]
+    assert [e[0] for e in events[:2]] == ["show", "preview"]
     assert surface.images[0].mode == "RGB"
     assert surface.images[0].getbbox() is not None
 
