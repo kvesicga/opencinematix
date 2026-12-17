@@ -189,7 +189,7 @@ class Viewer:
             try:
                 self.surface.show(image)
                 if not self._hidden:
-                    self._hidden = True
                     self._preview(False)
+                    self._hidden = True
             except Exception:
                 logger.exception("viewer update failed")

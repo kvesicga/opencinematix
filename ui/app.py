@@ -135,7 +135,7 @@ def guarded(step, name):
     try:
         step()
     except Exception:
-        logger.exception("cleanup failed: %s", name)
+        logger.exception("%s failed", name)
 
 
 def fan_out(*handlers):
@@ -245,8 +245,8 @@ def main(stop = None, path = "config/controls.yaml", post_path = "config/post.ya
 
             surface = device("viewer.display")
             view_button = device("viewer.toggle")
-            camera.show_preview(True)
-            surface.clear()
+            guarded(lambda: camera.show_preview(True), "startup.preview")
+            guarded(surface.clear, "startup.clear")
             viewer = Viewer(jpeg_folder, surface, camera.show_preview)
 
         app = MenuApp(
